@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install build dependencies
         run: sudo apt-get update && sudo apt-get install -y xxd
@@ -31,7 +33,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .toolchain
-          key: garadget-p1-toolchain-${{ runner.os }}-${{ hashFiles('scripts/setup-toolchain.sh') }}
+          key: garadget-p1-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup-toolchain.sh') }}
 
       - name: Setup local toolchain (if not cached)
         run: make toolchain
@@ -47,7 +49,7 @@ jobs:
         run: |
           python3 - <<'EOF'
           import os, re
-          tag = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
           src = open("src/version.h", encoding="utf-8").read()
           m = re.search(r'kFirmwareVersion\s*=\s*"([^"]+)"', src)
           assert m, "kFirmwareVersion not found in src/version.h"
@@ -64,12 +66,12 @@ jobs:
           crc_stored = struct.unpack(">I", data[-4:])[0]
           crc_calc = zlib.crc32(data[:-4]) & 0xFFFFFFFF
           assert start == 0x080A0000, f"bad start 0x{start:x}"
-          assert end <= 0x080C0000, f"binary exceeds 128KB slot: 0x{end:x}"
+          assert len(data) <= 0x080C0000 - start, f"binary exceeds 128KB slot: {len(data)} bytes"
           assert (end - start) + 4 == len(data), f"length mismatch: 0x{end-start:x}+4 vs {len(data)}"
           assert plat == 8, f"expected P1 platform 8, got {plat}"
           assert fn == 5, f"expected user-part 5, got {fn}"
           assert crc_stored == crc_calc, "CRC32 mismatch"
-          print(f"Verified P1 binary: {len(data)} bytes ({len(data)/1024:.1f} KB), free={0x080C0000-end} B, CRC32=0x{crc_calc:08x}")
+          print(f"Verified P1 binary: {len(data)} bytes ({len(data)/1024:.1f} KB), free={0x080C0000 - start - len(data)} B, CRC32=0x{crc_calc:08x}")
           EOF
 
       - name: Upload firmware artifact
@@ -80,6 +82,7 @@ jobs:
             target/garadget.bin
             target/garadget.elf
             target/garadget.hex
+          if-no-files-found: error
 
       - name: Upload OS binaries for release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -90,6 +93,8 @@ jobs:
             .toolchain/device-os-bins/3.3.1/p1-bootloader@3.3.1+lto.bin
             .toolchain/device-os-bins/3.3.1/p1-system-part1@3.3.1.bin
             .toolchain/device-os-bins/3.3.1/p1-system-part2@3.3.1.bin
+          include-hidden-files: true
+          if-no-files-found: error
 
       - name: Clean Device OS build objects before cache save
         if: always()
@@ -105,6 +110,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -116,7 +123,7 @@ jobs:
         run: |
           python3 - <<'EOF'
           import os, re
-          tag = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
           text = open("CHANGELOG.md", encoding="utf-8").read()
           m = re.search(rf"^## \[{re.escape(tag)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
           assert m and m.group(1).strip(), f"Missing or empty CHANGELOG.md section for [{tag}]"
@@ -138,6 +145,7 @@ jobs:
         with:
           body_path: ${{ runner.temp }}/release_notes.md
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             release-assets/garadget.bin
             release-assets/p1-bootloader@3.3.1+lto.bin

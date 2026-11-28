@@ -4,10 +4,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOOLCHAIN_DIR="${ROOT_DIR}/.toolchain"
 DEVICE_OS_VER="3.3.1"
-# Verify v3.3.1 peeled tag commit SHA online before pinning:
+# Pinned to the verified lightweight tag v3.3.1 commit SHA from:
 #   git ls-remote --tags https://github.com/particle-iot/device-os.git v3.3.1 'v3.3.1^{}'
-# Set DEVICE_OS_COMMIT=<40-char-sha> to enforce an exact commit match on clone.
-DEVICE_OS_COMMIT="${DEVICE_OS_COMMIT:-}"
+#   -> 754c9cde39c1b0f7fb3b4f7c2cdb97a1ed401a31  refs/tags/v3.3.1
+DEVICE_OS_COMMIT="${DEVICE_OS_COMMIT:-754c9cde39c1b0f7fb3b4f7c2cdb97a1ed401a31}"
 DEVICE_OS_DIR="${TOOLCHAIN_DIR}/deviceOS/${DEVICE_OS_VER}"
 GCC_ARM_DIR="${TOOLCHAIN_DIR}/gcc-arm/10.2.1"
 GCC_ARCHIVE_TMP="${TOOLCHAIN_DIR}/gcc-arm-10.2.1.tar.bz2.tmp"
