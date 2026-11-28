@@ -6,6 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [3.4.0] - 2026-11-28
+
+### Removed
+- **Local LAN Auth Rate Limiting**: Removed `AuthRateLimiter` and `HTTP 429 Too Many Requests` lockouts from the LAN HTTP server, Web UI, and docs; local LAN rate limiting is intentionally omitted so trusted LAN automation clients and browser tabs cannot lock each other out on low-power P1 hardware.
+
+### Security
+- **Admin Password & Config Hardening**:
+  - Updated `constantTimeEquals()` to eliminate early length-mismatch exits.
+  - Restricted `nme` (Device Name) changes to `ConfigScope::Full` (`MQTT set-config` can no longer alter the device name / MQTT topic root).
+  - Enforced `8–31` printable ASCII validation on admin passwords in both the LAN Web UI and SoftAP setup portal, and strict `"tzo"` length (`< 32`), printable ASCII, and `Timezone::setConfig()` validation in `ConfigManager::setParam()` and `ConfigManager::validate()`.
+  - Enforced 4-byte alignment in `OtaValidator::validateHeader()` and canceled staged OTA if `finishOta()` fails.
+- **Supply Chain & CI/CD Hardening**:
+  - Hardened `scripts/setup-toolchain.sh` with `--proto '=https' --tlsv1.2` / TLS 1.2 git clones, atomic `.tmp` staging with `EXIT` cleanup trap, post-submodule `.cloned` marker, SHA-256 verification for GCC ARM 10.2.1 (`x86_64` / `aarch64`) and Device OS binaries, and optional `DEVICE_OS_COMMIT` pinning / exact tag verification.
+  - Pinned all GitHub Actions in `.github/workflows/build.yml` to 40-character commit SHAs, added `.github/dependabot.yml` (monthly `github-actions`), added `concurrency` and job timeouts, verified `src/generated/` freshness and tag vs `kFirmwareVersion`, failed closed on missing `CHANGELOG.md` sections, and published `SHA256SUMS.txt` with releases.
+  - Required `PASS` on `make ota` without echoing credentials on the command line, and moved `Makefile` space-path staging to a private `0700` per-UID/per-checkout directory (`make clean` now removes Device OS build objects and staging).
+
+### Fixed
+- **EEPROM v2 → v4 Migration**: Fixed `DeviceConfigV2` CRC32 offset calculation to account for `uint32_t` struct alignment (`376` bytes after `adminPass[32]`), preserving v3.0.x configs on upgrade.
+- **SoftAP Cross-Thread State Machine & Setup UX**: Replaced non-atomic `volatile` flags in `softap_portal.cpp` with an atomic compare-and-swap `OpState` state machine, wired `onchange="apChanged()"` to manual security in `web/softap/index.html`, and rejected `0.0.0.0` for `sip`/`smask`/`sgw` before `/clear-wifi` runs.
+- **Relay Safety, Watchdog & Non-Blocking Networking**:
+  - Added bounded DNS caching/cooldown and `ApplicationWatchdog::checkin()` guards around `WiFi.resolve()` / `TCPClient::connect()` in MQTT and SNTP, plus exponential retry backoff in SNTP, UDP stale-packet draining, and `LI != 3` + `1 <= stratum <= 15` reply checks.
+  - Added a write-stall deadline in `WebServer::sendBytes()` with `ApplicationWatchdog::checkin()`, deferred `System.reset()` until `!gDoor.isClickSequenceBusy()` (with 12s forced fallback and `forceRelayOff()`), forced relay/laser `LOW` in `onWatchdogTimeout()`, and refreshed `millis()` across `loop()` and command/alert handlers.
+  - Fixed `DoorController::openPendingTimer_` minimum window (`relayTimeMs + 600ms`), `AlertEngine` immediate-timeout handling when `remMs == 0`, `WifiManager` `std::atomic<bool>` SoftAP flags + cached `deviceId`/`systemVersion`, `MqttClient` dropping `>= 512`-byte incoming payloads cleanly after `PUBACK`, and 64-bit `MonotonicMillis` uptime/duration tracking across 49.7-day `millis()` rollovers.
+- **Web UI, Build & Docs**:
+  - Kept `#authModal` visible in `doLogin()` until `loadConfig()` succeeds, cleared `authToken` & `sessionStorage` and paused `pollStatus()` on `401`, aligned MQTT topic previews with all 9 firmware topics, and prevented false reboot toasts in `saveIpCfg()` when network settings are unchanged.
+  - Made `scripts/embed-web.py` write headers only when content changes, cleaned `.gitignore`, and aligned `README.md` and `SECURITY.md` with upgrade caveats, `clear-wifi` CLI, `Content-Type` requirements, DFU re-entry notes, and exact binary size.
+
+---
+
 ## [3.3.0] - 2026-11-21
 
 ### Security
@@ -119,6 +148,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed (vs. Legacy Garadget v1.26)
 - Eliminated `sprintf` buffer overflows, MQTT heap leaks on config reload, infinite blocking TCP socket reads, unsigned integer underflow in laser reflection math, and unverified EEPROM config loads (now CRC32-protected with 60s `ApplicationWatchdog` and boot-safe `PIN_RELAY` LOW).
 
+[3.4.0]: https://github.com/Krazy998/garadget-firmware/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/Krazy998/garadget-firmware/compare/v3.2.2...v3.3.0
 [3.2.2]: https://github.com/Krazy998/garadget-firmware/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/Krazy998/garadget-firmware/compare/v3.2.0...v3.2.1

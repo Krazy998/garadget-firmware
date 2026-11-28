@@ -81,8 +81,10 @@ bool ConfigManager::load(ConfigStorage& storage) {
     }
 
     if (loaded.schemaVersion == 2) {
-        // Seamless v2 -> v4 migration: v2 crc32 lived at offsetof(DeviceConfig, staticIp)
-        constexpr size_t kV2CrcOffset = offsetof(DeviceConfig, staticIp);
+        // Seamless v2 -> v4 migration: v2 crc32 was uint32_t-aligned after adminPass[32] (offset 376)
+        constexpr size_t kV2CrcOffset =
+            (offsetof(DeviceConfig, staticIp) + alignof(uint32_t) - 1u) & ~(alignof(uint32_t) - 1u);
+        static_assert(kV2CrcOffset == 376, "v2 CRC32 offset must be 376");
         uint32_t storedV2Crc = 0;
         std::memcpy(&storedV2Crc, reinterpret_cast<const uint8_t*>(&loaded) + kV2CrcOffset, sizeof(uint32_t));
         uint32_t expectedV2Crc = computeCrc32(&loaded, kV2CrcOffset);
@@ -169,6 +171,12 @@ bool ConfigManager::validate() const {
         }
     }
     if (cfg_.ledStealth > 1 || cfg_.ledBrightness > 100) return false;
+    for (size_t i = 0; cfg_.timeZone[i] != '\0'; ++i) {
+        unsigned char c = static_cast<unsigned char>(cfg_.timeZone[i]);
+        if (c < 0x20 || c > 0x7E) return false;
+    }
+    Timezone checkTz;
+    if (!checkTz.setConfig(cfg_.timeZone)) return false;
     return true;
 }
 
@@ -214,6 +222,7 @@ int ConfigManager::setParam(const char* key, const char* value, ConfigScope scop
     int32_t num = 0;
 
     if (std::strcmp(key, "nme") == 0) {
+        if (!allowFull) return -1;
         char clean[kDeviceNameCap];
         sanitizeAscii(clean, sizeof(clean), value);
         if (clean[0] == '\0') return -1;
@@ -302,10 +311,15 @@ int ConfigManager::setParam(const char* key, const char* value, ConfigScope scop
     }
 
     if (std::strcmp(key, "tzo") == 0) {
+        size_t vlen = std::strlen(value);
+        if (vlen == 0 || vlen >= sizeof(cfg_.timeZone)) return -1;
+        char clean[kTimeZoneCap];
+        sanitizeAscii(clean, sizeof(clean), value);
+        if (std::strcmp(clean, value) != 0) return -1;
         Timezone testTz;
-        if (!testTz.setConfig(value)) return -1;
-        if (std::strcmp(value, cfg_.timeZone) == 0) return 0;
-        std::strncpy(cfg_.timeZone, value, sizeof(cfg_.timeZone) - 1);
+        if (!testTz.setConfig(clean)) return -1;
+        if (std::strcmp(clean, cfg_.timeZone) == 0) return 0;
+        std::strncpy(cfg_.timeZone, clean, sizeof(cfg_.timeZone) - 1);
         cfg_.timeZone[sizeof(cfg_.timeZone) - 1] = '\0';
         tz_ = testTz;
         return 1;

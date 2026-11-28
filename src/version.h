@@ -9,9 +9,9 @@
 namespace garadget {
 
 inline constexpr uint8_t kFirmwareMajor = 3;
-inline constexpr uint8_t kFirmwareMinor = 3;
+inline constexpr uint8_t kFirmwareMinor = 4;
 inline constexpr uint8_t kFirmwarePatch = 0;
-inline constexpr const char* kFirmwareVersion = "3.3.0";
+inline constexpr const char* kFirmwareVersion = "3.4.0";
 inline constexpr const char* kModelName = "Garadget P1";
 inline constexpr const char* kManufacturer = "Garadget";
 

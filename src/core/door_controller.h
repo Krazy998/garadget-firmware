@@ -49,7 +49,7 @@ public:
 
     DoorStatus status() const { return status_; }
     uint32_t lastEventMs() const { return lastEventMs_; }
-    uint32_t timeInStatusMs(uint32_t nowMs) const { return static_cast<uint32_t>(nowMs - lastEventMs_); }
+    uint64_t timeInStatusMs(uint32_t nowMs) const { return clock_.peek(nowMs) - lastEventMs64_; }
     const SensorReading& lastReading() const { return lastReading_; }
     bool relayActive() const { return relayActive_; }
     bool isClickSequenceBusy() const { return relayActive_ || clicksRemaining_ > 0 || relayPauseTimer_.isRunning(); }
@@ -69,7 +69,9 @@ private:
     const DeviceConfig& cfg_;
 
     DoorStatus status_ = DoorStatus::Unknown;
+    MonotonicMillis clock_;
     uint32_t lastEventMs_ = 0;
+    uint64_t lastEventMs64_ = 0;
     SensorReading lastReading_{};
 
     Timer scanTimer_;

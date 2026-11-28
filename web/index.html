@@ -174,7 +174,7 @@ nav button.active{color:#fff;background:var(--accent)}
         <div class="field"><label>Keepalive (seconds)</label><input type="number" id="cfg-mqto" min="5" max="300" value="15"></div>
         <div class="field"><label>HA Discovery Prefix</label><input type="text" id="cfg-hapfx" value="homeassistant"></div>
       </div>
-      <div class="code-box" id="mqttTopics">Topics: garadget/Garage/{status,command,config,alert,LWT}</div>
+      <div class="code-box" id="mqttTopics">Topics: garadget/Garage/{status,command,config,set-config,set-threshold,set-stealth,set-led-brightness,alert,LWT}</div>
       <div class="actions">
         <button class="btn" onclick="saveMqttCfg()">Save MQTT Settings</button>
         <button class="btn btn-ghost" onclick="sysAction('ha-rediscover')">Republish HA Discovery</button>
@@ -247,7 +247,7 @@ nav button.active{color:#fff;background:var(--accent)}
         <div class="field"><label>Gateway</label><input type="text" id="cfg-sgw" placeholder="192.168.1.1"></div>
         <div class="field"><label>DNS Server (optional)</label><input type="text" id="cfg-sdns" placeholder="1.1.1.1 or Gateway IP"></div>
       </div>
-      <div class="actions"><button class="btn" onclick="saveIpCfg()">Save Network Settings &amp; Reboot</button></div>
+      <div class="actions"><button class="btn" onclick="saveIpCfg()">Save Network Settings</button></div>
     </div>
     <div class="card">
       <h2>Status LED &amp; Stealth Mode</h2>
@@ -274,10 +274,10 @@ nav button.active{color:#fff;background:var(--accent)}
     <div class="card">
       <h2>Web UI Security</h2>
       <div class="grid">
-        <div class="field"><label>New Admin Password</label><input type="password" id="cfg-apass" maxlength="31" placeholder="Minimum 8 characters"></div>
+        <div class="field"><label>New Admin Password</label><input type="password" id="cfg-apass" maxlength="31" placeholder="8-31 printable ASCII characters"></div>
         <div class="field"><label>Confirm New Password</label><input type="password" id="cfg-apass2" maxlength="31" placeholder="Re-enter new password"></div>
       </div>
-      <div class="field"><small id="apassHint">Password protection is required (min 8 characters). If forgotten, hold the physical M button for 3s to enter Wi-Fi Setup Mode (192.168.0.1) to reset it.</small></div>
+      <div class="field"><small id="apassHint">Password protection is required (8–31 printable ASCII characters). If forgotten, hold the physical M button for 3s to enter Wi-Fi Setup Mode (192.168.0.1) to reset it.</small></div>
       <div class="actions"><button class="btn" onclick="saveAdminPass()">Update Password</button></div>
     </div>
     <div class="card">
@@ -311,14 +311,14 @@ nav button.active{color:#fff;background:var(--accent)}
   <div class="card">
     <h2>Authentication Required</h2>
     <div class="field"><label>Admin Password</label><input type="password" id="loginPass" onkeydown="if(event.key==='Enter')doLogin()"><small>Forgot password? Hold the physical M button for 3s to enter Wi-Fi Setup Mode (192.168.0.1) and reset it.</small></div>
-    <button class="btn" style="width:100%" onclick="doLogin()">Unlock</button>
+    <button class="btn" id="loginBtn" style="width:100%" onclick="doLogin()">Unlock</button>
   </div>
 </div>
 <div id="setupModal">
   <div class="card">
     <h2>Admin Password Required</h2>
     <p style="font-size:.86rem;color:var(--muted);margin-bottom:12px">No Web Admin Password is set on this device. For security, passwords cannot be claimed over the LAN.</p>
-    <p style="font-size:.84rem;color:var(--fg)">Connect to the device's Wi-Fi Setup hotspot (<code>Photon-XXXX</code> &rarr; <code>http://192.168.0.1/</code>) or use USB Serial (<code>set apass=...</code>) to configure an admin password (minimum 8 characters).</p>
+    <p style="font-size:.84rem;color:var(--fg)">Connect to the device's Wi-Fi Setup hotspot (<code>Photon-XXXX</code> &rarr; <code>http://192.168.0.1/</code>) or use USB Serial (<code>set apass=...</code>) to configure an admin password (8–31 printable ASCII characters).</p>
   </div>
 </div>
 <div id="toast"></div>
@@ -353,16 +353,32 @@ async function api(path,method='GET',body=null){
   if(authToken)h['X-Auth-Token']=authToken;
   const r=await fetch(path,{method,headers:h,body:body!==null?JSON.stringify(body):undefined});
   if(r.status===428){$('authModal').style.display='none';$('setupModal').style.display='flex';throw new Error('Password setup required');}
-  if(r.status===401){if(authToken)toast('Invalid admin password',true);$('setupModal').style.display='none';$('authModal').style.display='flex';throw new Error('Unauthorized');}
-  if(r.status===429){toast('Too many failed attempts — temporarily locked out',true);throw new Error('Rate limited');}
+  if(r.status===401){
+    if(authToken)toast('Invalid admin password',true);
+    authToken='';sessionStorage.removeItem('g_auth');
+    $('setupModal').style.display='none';$('authModal').style.display='flex';
+    throw new Error('Unauthorized');
+  }
   if(!r.ok)throw new Error('HTTP '+r.status);
   return r.json();
 }
 
-function doLogin(){
-  authToken=$('loginPass').value;sessionStorage.setItem('g_auth',authToken);
-  $('loginPass').value='';
-  $('authModal').style.display='none';loadAll();
+async function doLogin(){
+  const btn=$('loginBtn'),inp=$('loginPass');
+  const tok=inp.value;if(!tok){toast('Enter admin password',true);return;}
+  btn.disabled=true;
+  authToken=tok;
+  try{
+    const ok=await loadConfig();
+    if(ok){
+      sessionStorage.setItem('g_auth',authToken);
+      inp.value='';
+      $('authModal').style.display='none';
+      await pollStatus();
+    }else{
+      inp.focus();inp.select();
+    }
+  }finally{btn.disabled=false;}
 }
 
 function minToTime(m){return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');}
@@ -378,7 +394,7 @@ function updateDoorGraphic(st){
 }
 
 async function pollStatus(){
-  if($('authModal').style.display==='flex'||$('setupModal').style.display==='flex')return;
+  if($('authModal').style.display==='flex'||$('setupModal').style.display==='flex'||!authToken)return;
   try{
     const s=await api('/api/status');
     updateDoorGraphic(s.status);
@@ -434,7 +450,7 @@ async function loadConfig(){
     $('cfg-mqto').value=c.mqto||15;
     $('cfg-hapfx').value=c.hapfx||'homeassistant';
     const tid=(c.nme||'').replace(/ /g,'_').replace(/[^a-zA-Z0-9_-]/g,'')||'garadget';
-    $('mqttTopics').textContent=`Topics: garadget/${tid}/{status,command,set-config,alert,LWT}`;
+    $('mqttTopics').textContent=`Topics: garadget/${tid}/{status,command,config,set-config,set-threshold,set-stealth,set-led-brightness,alert,LWT}`;
     $('cfg-aot').value=c.aot||0;
     $('cfg-ans').value=minToTime(c.ans||0);
     $('cfg-ane').value=minToTime(c.ane||0);
@@ -451,7 +467,8 @@ async function loadConfig(){
     $('cfg-ledb').value=String(c.ledb??100);
     $('ledbLbl').textContent=(c.ledb??100)+'%';
     toggleStaticIp();
-  }catch(e){}
+    return true;
+  }catch(e){return false;}
 }
 
 function toggleStaticIp(){$('staticIpBox').style.display=$('cfg-ipm').value==='1'?'grid':'none';}
@@ -492,8 +509,10 @@ async function importCfg(){
 async function saveIpCfg(){
   const ipm=Number($('cfg-ipm').value);
   const p={ipm,sip:$('cfg-sip').value.trim(),smask:$('cfg-smask').value.trim()||'255.255.255.0',sgw:$('cfg-sgw').value.trim(),sdns:$('cfg-sdns').value.trim()};
+  const changed=ipm!==Number(curCfg.ipm||0)||p.sip!==(curCfg.sip||'')||p.smask!==(curCfg.smask||'255.255.255.0')||p.sgw!==(curCfg.sgw||'')||p.sdns!==(curCfg.sdns||'');
   try{
     await api('/api/config','POST',p);
+    if(!changed){toast('Network settings unchanged');return;}
     toast(ipm?'Static IP saved! Rebooting to '+p.sip+'...':'Switched to DHCP! Rebooting...');
   }catch(e){toast('Invalid IP / Subnet / Gateway',true);}
 }
@@ -541,7 +560,7 @@ function saveAlertCfg(){
 
 async function saveAdminPass(){
   const pw=$('cfg-apass').value,pw2=$('cfg-apass2').value;
-  if(pw.length<8){toast('Password must be at least 8 characters',true);return;}
+  if(!/^[\x20-\x7E]{8,31}$/.test(pw)){toast('Password must be 8–31 printable ASCII characters',true);return;}
   if(pw!==pw2){toast('Passwords do not match',true);return;}
   try{
     await api('/api/config','POST',{apass:pw});
@@ -583,7 +602,7 @@ function uploadOta(){
   };
   xhr.onload=()=>{
     if(xhr.status===428){$('setupModal').style.display='flex';btn.disabled=false;return;}
-    if(xhr.status===401){$('authModal').style.display='flex';btn.disabled=false;return;}
+    if(xhr.status===401){authToken='';sessionStorage.removeItem('g_auth');$('authModal').style.display='flex';btn.disabled=false;return;}
     let res={};try{res=JSON.parse(xhr.responseText);}catch(e){}
     if(xhr.status===200&&res.ok){
       $('otaStage').textContent='Flashing & rebooting... waiting for device';
@@ -605,7 +624,7 @@ function uploadOta(){
   xhr.send(file);
 }
 
-async function loadAll(){await loadConfig();await pollStatus();}
+async function loadAll(){if(await loadConfig())await pollStatus();}
 loadAll();setInterval(pollStatus,2500);
 </script>
 </body>

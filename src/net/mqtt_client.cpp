@@ -73,6 +73,12 @@ bool MqttClient::writeUtf8String(uint8_t* buf, size_t cap, size_t& pos, const ch
     return true;
 }
 
+void MqttClient::invalidateDnsCache() {
+    hasResolvedIp_ = false;
+    hasDnsFail_ = false;
+    resolvedHost_[0] = '\0';
+}
+
 void MqttClient::resetRx() {
     rxStage_ = RxStage::Header;
     rxHeader_ = 0;
@@ -83,6 +89,120 @@ void MqttClient::resetRx() {
     rxOvfTopicLen_ = 0;
     rxOvfPacketId_ = 0;
     rxPacketTimer_.stop();
+}
+
+MqttClient::RxFeedResult MqttClient::feedRxByte(uint8_t byte, uint32_t nowMs,
+                                                uint16_t* outOvfPubAckId,
+                                                bool* outSendPubAck) {
+    if (outSendPubAck) *outSendPubAck = false;
+    switch (rxStage_) {
+        case RxStage::Header:
+            rxHeader_ = byte;
+            rxRemLen_ = 0;
+            rxMult_ = 1;
+            rxPos_ = 0;
+            rxOverflow_ = false;
+            rxOvfTopicLen_ = 0;
+            rxOvfPacketId_ = 0;
+            rxStage_ = RxStage::RemLen;
+            rxPacketTimer_.start(nowMs, 3000);
+            return RxFeedResult::NeedMore;
+
+        case RxStage::RemLen:
+            rxRemLen_ += static_cast<uint32_t>(byte & 0x7Fu) * rxMult_;
+            if ((byte & 0x80u) == 0) {
+                if (rxRemLen_ == 0) {
+                    return RxFeedResult::PacketReady;
+                }
+                rxOverflow_ = (rxRemLen_ >= kBufferSize);
+                rxStage_ = RxStage::Body;
+                return RxFeedResult::NeedMore;
+            }
+            rxMult_ *= 128u;
+            if (rxMult_ > 128u * 128u * 128u) {
+                return RxFeedResult::Malformed;
+            }
+            return RxFeedResult::NeedMore;
+
+        case RxStage::Body:
+            if (!rxOverflow_) {
+                if (rxPos_ < kBufferSize - 1) {
+                    rxBuf_[rxPos_] = byte;
+                }
+            } else if ((rxHeader_ & 0xF0u) == kPktPublish && ((rxHeader_ >> 1) & 0x03u) == 1u) {
+                // Capture topic length & QoS 1 Packet Identifier so we can PUBACK before dropping
+                if (rxPos_ == 0) {
+                    rxOvfTopicLen_ = static_cast<uint16_t>(static_cast<uint16_t>(byte) << 8);
+                } else if (rxPos_ == 1) {
+                    rxOvfTopicLen_ |= byte;
+                } else if (rxPos_ == static_cast<size_t>(2u + rxOvfTopicLen_)) {
+                    rxOvfPacketId_ = static_cast<uint16_t>(static_cast<uint16_t>(byte) << 8);
+                } else if (rxPos_ == static_cast<size_t>(3u + rxOvfTopicLen_)) {
+                    rxOvfPacketId_ |= byte;
+                }
+            }
+            rxPos_++;
+            if (rxPos_ >= rxRemLen_) {
+                if (!rxOverflow_) {
+                    rxBuf_[rxPos_] = '\0';
+                    return RxFeedResult::PacketReady;
+                }
+                if ((rxHeader_ & 0xF0u) == kPktPublish && ((rxHeader_ >> 1) & 0x03u) == 1u &&
+                    rxRemLen_ >= static_cast<uint32_t>(4u + rxOvfTopicLen_)) {
+                    if (outOvfPubAckId) *outOvfPubAckId = rxOvfPacketId_;
+                    if (outSendPubAck) *outSendPubAck = true;
+                }
+                return RxFeedResult::OversizedDropped;
+            }
+            return RxFeedResult::NeedMore;
+    }
+    return RxFeedResult::Malformed;
+}
+
+bool MqttClient::parsePublishPayload(uint8_t header, const uint8_t* body, size_t bodyLen,
+                                     char* outTopic, size_t topicCap,
+                                     char* outPayload, size_t payloadCap,
+                                     size_t& outPayloadLen,
+                                     uint8_t& outQos, uint16_t& outPacketId,
+                                     bool& outTruncated) {
+    outPayloadLen = 0;
+    outQos = 0;
+    outPacketId = 0;
+    outTruncated = false;
+    if (!body || bodyLen < 2 || !outTopic || topicCap == 0 || !outPayload || payloadCap == 0) {
+        return false;
+    }
+    uint16_t topicLen = static_cast<uint16_t>((body[0] << 8) | body[1]);
+    size_t offset = 2u + topicLen;
+    if (offset > bodyLen) return false;
+
+    uint8_t qos = (header >> 1) & 0x03u;
+    uint16_t packetId = 0;
+    if (qos > 0) {
+        if (offset + 2u > bodyLen) return false;
+        packetId = static_cast<uint16_t>((body[offset] << 8) | body[offset + 1]);
+        offset += 2u;
+    }
+
+    size_t tCopy = (topicLen < topicCap - 1) ? topicLen : (topicCap - 1);
+    if (tCopy > 0) {
+        std::memcpy(outTopic, body + 2, tCopy);
+    }
+    outTopic[tCopy] = '\0';
+
+    size_t payloadLen = bodyLen - offset;
+    bool truncated = (payloadLen >= payloadCap);
+    size_t pCopy = truncated ? (payloadCap - 1) : payloadLen;
+    if (pCopy > 0) {
+        std::memcpy(outPayload, body + offset, pCopy);
+    }
+    outPayload[pCopy] = '\0';
+
+    outPayloadLen = pCopy;
+    outQos = qos;
+    outPacketId = packetId;
+    outTruncated = truncated;
+    return true;
 }
 
 #ifdef PARTICLE
@@ -130,17 +250,50 @@ bool MqttClient::connect(const Options& opts, uint32_t nowMs) {
     keepAliveSec_ = (opts.keepAliveSec < 5) ? 5 : opts.keepAliveSec;
 
     uint8_t ip[4];
-    int rc = 0;
     if (parseIpv4(opts.host, ip)) {
         Log.info("MQTT: connecting to %u.%u.%u.%u:%u", ip[0], ip[1], ip[2], ip[3], opts.port);
-        rc = gMqttTcp.connect(IPAddress(ip[0], ip[1], ip[2], ip[3]), opts.port);
     } else {
-        Log.info("MQTT: connecting to %s:%u", opts.host, opts.port);
-        rc = gMqttTcp.connect(opts.host, opts.port);
+        if (std::strcmp(resolvedHost_, opts.host) != 0) {
+            invalidateDnsCache();
+            std::strncpy(resolvedHost_, opts.host, sizeof(resolvedHost_) - 1);
+            resolvedHost_[sizeof(resolvedHost_) - 1] = '\0';
+        }
+        if (hasResolvedIp_ && static_cast<uint32_t>(nowMs - resolvedAtMs_) < 300000u) {
+            std::memcpy(ip, resolvedIp_, sizeof(ip));
+        } else if (hasDnsFail_ && static_cast<uint32_t>(nowMs - dnsFailAtMs_) < 30000u) {
+            return false;
+        } else {
+            ApplicationWatchdog::checkin();
+            IPAddress resolved = WiFi.resolve(opts.host);
+            ApplicationWatchdog::checkin();
+            if (!resolved) {
+                Log.warn("MQTT: DNS resolution failed for %s", opts.host);
+                hasResolvedIp_ = false;
+                hasDnsFail_ = true;
+                dnsFailAtMs_ = nowMs;
+                closeTransport();
+                return false;
+            }
+            ip[0] = resolved[0];
+            ip[1] = resolved[1];
+            ip[2] = resolved[2];
+            ip[3] = resolved[3];
+            std::memcpy(resolvedIp_, ip, sizeof(ip));
+            resolvedAtMs_ = nowMs;
+            hasResolvedIp_ = true;
+            hasDnsFail_ = false;
+        }
+        Log.info("MQTT: connecting to %s (%u.%u.%u.%u):%u",
+                 opts.host, ip[0], ip[1], ip[2], ip[3], opts.port);
     }
+
+    ApplicationWatchdog::checkin();
+    int rc = gMqttTcp.connect(IPAddress(ip[0], ip[1], ip[2], ip[3]), opts.port);
+    ApplicationWatchdog::checkin();
 
     if (!rc) {
         Log.warn("MQTT: TCP connect failed");
+        hasResolvedIp_ = false;
         closeTransport();
         return false;
     }
@@ -311,72 +464,24 @@ void MqttClient::pumpIncoming(uint32_t nowMs) {
     while (budget-- > 0 && gMqttTcp.available() > 0 && state_ != State::Disconnected) {
         int raw = gMqttTcp.read();
         if (raw < 0) break;
-        uint8_t byte = static_cast<uint8_t>(raw);
 
-        switch (rxStage_) {
-            case RxStage::Header:
-                rxHeader_ = byte;
-                rxRemLen_ = 0;
-                rxMult_ = 1;
-                rxPos_ = 0;
-                rxOverflow_ = false;
-                rxStage_ = RxStage::RemLen;
-                rxPacketTimer_.start(nowMs, 3000);
-                break;
-
-            case RxStage::RemLen:
-                rxRemLen_ += static_cast<uint32_t>(byte & 0x7Fu) * rxMult_;
-                if ((byte & 0x80u) == 0) {
-                    if (rxRemLen_ == 0) {
-                        handlePacket(nowMs);
-                        resetRx();
-                    } else {
-                        rxOverflow_ = (rxRemLen_ >= kBufferSize);
-                        rxStage_ = RxStage::Body;
-                    }
-                } else {
-                    rxMult_ *= 128u;
-                    if (rxMult_ > 128u * 128u * 128u) {
-                        Log.error("MQTT: malformed remaining length");
-                        closeTransport();
-                        return;
-                    }
-                }
-                break;
-
-            case RxStage::Body:
-                if (!rxOverflow_) {
-                    if (rxPos_ < kBufferSize - 1) {
-                        rxBuf_[rxPos_] = byte;
-                    }
-                } else if ((rxHeader_ & 0xF0u) == kPktPublish && ((rxHeader_ >> 1) & 0x03u) == 1u) {
-                    // Capture topic length & QoS 1 Packet Identifier so we can PUBACK before dropping
-                    if (rxPos_ == 0) {
-                        rxOvfTopicLen_ = static_cast<uint16_t>(static_cast<uint16_t>(byte) << 8);
-                    } else if (rxPos_ == 1) {
-                        rxOvfTopicLen_ |= byte;
-                    } else if (rxPos_ == static_cast<size_t>(2u + rxOvfTopicLen_)) {
-                        rxOvfPacketId_ = static_cast<uint16_t>(static_cast<uint16_t>(byte) << 8);
-                    } else if (rxPos_ == static_cast<size_t>(3u + rxOvfTopicLen_)) {
-                        rxOvfPacketId_ |= byte;
-                    }
-                }
-                rxPos_++;
-                if (rxPos_ >= rxRemLen_) {
-                    if (!rxOverflow_) {
-                        rxBuf_[rxPos_] = '\0';
-                        handlePacket(nowMs);
-                    } else {
-                        if ((rxHeader_ & 0xF0u) == kPktPublish && ((rxHeader_ >> 1) & 0x03u) == 1u &&
-                            rxRemLen_ >= static_cast<uint32_t>(4u + rxOvfTopicLen_)) {
-                            sendPubAck(rxOvfPacketId_);
-                        }
-                        Log.warn("MQTT: dropped oversized incoming packet (%lu bytes)",
-                                 static_cast<unsigned long>(rxRemLen_));
-                    }
-                    resetRx();
-                }
-                break;
+        uint16_t ovfPubAckId = 0;
+        bool sendOvfPubAck = false;
+        RxFeedResult res = feedRxByte(static_cast<uint8_t>(raw), nowMs, &ovfPubAckId, &sendOvfPubAck);
+        if (res == RxFeedResult::PacketReady) {
+            handlePacket(nowMs);
+            resetRx();
+        } else if (res == RxFeedResult::OversizedDropped) {
+            if (sendOvfPubAck) {
+                sendPubAck(ovfPubAckId);
+            }
+            Log.warn("MQTT: dropped oversized incoming packet (%lu bytes)",
+                     static_cast<unsigned long>(rxRemLen_));
+            resetRx();
+        } else if (res == RxFeedResult::Malformed) {
+            Log.error("MQTT: malformed remaining length");
+            closeTransport();
+            return;
         }
     }
 }
@@ -435,38 +540,32 @@ void MqttClient::handlePacket(uint32_t nowMs) {
 }
 
 void MqttClient::handlePublishPacket(uint8_t header, const uint8_t* body, size_t bodyLen) {
-    if (bodyLen < 2) return;
-    uint16_t topicLen = static_cast<uint16_t>((body[0] << 8) | body[1]);
-    size_t offset = 2 + topicLen;
-    if (offset > bodyLen) return;
-
-    uint8_t qos = (header >> 1) & 0x03u;
-    uint16_t packetId = 0;
-    if (qos > 0) {
-        if (offset + 2 > bodyLen) return;
-        packetId = static_cast<uint16_t>((body[offset] << 8) | body[offset + 1]);
-        offset += 2;
-    }
-
     static char topic[128];
-    size_t copyLen = (topicLen < sizeof(topic) - 1) ? topicLen : (sizeof(topic) - 1);
-    std::memcpy(topic, body + 2, copyLen);
-    topic[copyLen] = '\0';
-
-    size_t payloadLen = bodyLen - offset;
     static char payload[512];
-    size_t pCopy = (payloadLen < sizeof(payload) - 1) ? payloadLen : (sizeof(payload) - 1);
-    if (pCopy > 0) {
-        std::memcpy(payload, body + offset, pCopy);
+    size_t payloadLen = 0;
+    uint8_t qos = 0;
+    uint16_t packetId = 0;
+    bool truncated = false;
+
+    if (!parsePublishPayload(header, body, bodyLen,
+                             topic, sizeof(topic),
+                             payload, sizeof(payload),
+                             payloadLen, qos, packetId, truncated)) {
+        return;
     }
-    payload[pCopy] = '\0';
 
     if (qos == 1) {
         sendPubAck(packetId);
     }
 
+    if (truncated) {
+        Log.warn("MQTT: dropped PUBLISH on '%s' (payload >= %u bytes)",
+                 topic, static_cast<unsigned>(sizeof(payload)));
+        return;
+    }
+
     if (onMessage_) {
-        onMessage_(topic, payload, pCopy, cbCtx_);
+        onMessage_(topic, payload, payloadLen, cbCtx_);
     }
 }
 

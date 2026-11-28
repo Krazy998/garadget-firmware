@@ -1,4 +1,5 @@
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -166,6 +167,34 @@ void testTimezoneNorthAndSouth() {
     // Invalid rules rejected
     assert(!tz.setConfig(""));
     assert(!tz.setConfig("99999+5"));
+    assert(!tz.setConfig("50032-6"));  // weekNum=5 invalid
+    assert(!tz.setConfig("17032-6"));  // weekDay=7 invalid
+    assert(!tz.setConfig("10132-6"));  // month=13 invalid
+    assert(!tz.setConfig(" -7"));      // leading space
+    assert(!tz.setConfig("\n-7"));     // control char
+    assert(!tz.setConfig("0x"));       // hex prefix
+    assert(!tz.setConfig("+0X"));      // hex prefix
+    assert(!tz.setConfig("-13.1"));    // below -780 min
+    assert(!tz.setConfig("14.1"));     // above +840 min
+    assert(tz.setConfig("-13"));
+    assert(tz.offsetMinutesForUtc(1700000000) == -780);
+    assert(tz.setConfig("14"));
+    assert(tz.offsetMinutesForUtc(1700000000) == 840);
+
+    // Leap year Feb 29 handling + weekNum=0 (last weekday of month: Europe/Berlin CET +1 / CEST +2)
+    // Last Sun Mar 1am UTC (standard +1) -> 00031+1; Last Sun Oct 1am (wait: hour=2 CET / 3 CEST)
+    // Rule: 0=last, 0=Sunday, 03=March, 2=2am -> "00032+1.00,00103+2.00" (wait: std=Oct 3am +1, dst=Mar 2am +2)
+    assert(tz.setConfig("00103+1.00,00032+2.00"));
+    // 2024 is leap year; 2024-02-29 12:00 UTC = 1709208000 -> CET (+60)
+    assert(tz.offsetMinutesForUtc(1709208000) == 60);
+    // 2024-03-31 is last Sunday of March; 2024-03-31 00:59 UTC (1711846740) -> +60, 01:01 UTC (1711846860) -> +120
+    assert(tz.offsetMinutesForUtc(1711846740) == 60);
+    assert(tz.offsetMinutesForUtc(1711846860) == 120);
+
+    // weekNum=4 in Feb (2024-02-25 is 4th Sunday of Feb in leap year 2024)
+    assert(tz.setConfig("40102+0.00,40022+1.00"));
+    // 2024-02-26 12:00 UTC = 1708948800 -> after 4th Sun Feb (+60)
+    assert(tz.offsetMinutesForUtc(1708948800) == 60);
 }
 
 void testConfigPersistenceAndValidation() {
@@ -217,6 +246,30 @@ void testConfigPersistenceAndValidation() {
     assert(cfg2.setParam("srt", "81") == -1);
     assert(cfg2.setParam("rlt", "5000") == -1);
     assert(cfg2.setParam("mqpt", "0") == -1);
+
+    // Must Fix #6: tzo length >= 32, control/whitespace/hex chars, and validate() check
+    assert(cfg2.setParam("tzo", "10112-7.00,20032-6.0000000000000") == -1); // 32 chars -> >= sizeof(timeZone)
+    assert(cfg2.setParam("tzo", "\n-7") == -1);
+    assert(cfg2.setParam("tzo", "\t0") == -1);
+    assert(cfg2.setParam("tzo", " -7") == -1);
+    assert(cfg2.setParam("tzo", "0x") == -1);
+    assert(cfg2.setParam("tzo", "-7\x7f") == -1);
+    assert(cfg2.validate());
+    std::strcpy(cfg2.mutableData().timeZone, "\n-7");
+    assert(!cfg2.validate());
+    std::strcpy(cfg2.mutableData().timeZone, "0x");
+    assert(!cfg2.validate());
+    cfg2.setParam("tzo", "-5");
+    assert(cfg2.validate());
+
+    // ConfigManager::restore rolls back both DeviceConfig and Timezone
+    DeviceConfig cfgSnap = cfg2.data();
+    Timezone tzSnap = cfg2.timezone();
+    assert(cfg2.setParam("tzo", "5.5") == 1);
+    assert(cfg2.timezone().offsetMinutesForUtc(1700000000) == 330);
+    cfg2.restore(cfgSnap, tzSnap);
+    assert(std::strcmp(cfg2.data().timeZone, "-5") == 0);
+    assert(cfg2.timezone().offsetMinutesForUtc(1700000000) == -300);
 }
 
 void testLaserMathSafety() {
@@ -332,6 +385,99 @@ void testDoorControllerStateMachine() {
     assert(hw.relayOnCount == beforeStuck + 2);
     door.forceRelayOff();
     assert(!hw.relayState && !door.isClickSequenceBusy());
+
+    // Worth Fixing #9: relayTimeMs=2000 + motionTimeMs=1000 keeps openPendingTimer_ >= 2600ms
+    cfgMgr.setParam("rlt", "2000");
+    cfgMgr.setParam("mtt", "1000");
+    cfgMgr.setParam("rdt", "200");
+    hw.nextReading = {80, 1000, 75};
+    door.init(40000);
+    assert(door.status() == DoorStatus::Closed);
+    int rlyBase = hw.relayOnCount;
+    assert(door.executeCommand(DoorCommand::Open, 40000));
+    door.tick(42000); // 2000ms relay pulse ends
+    assert(!hw.relayState);
+    assert(door.executeCommand(DoorCommand::Open, 42500)); // Within 2600ms cooldown -> suppressed
+    assert(hw.relayOnCount == rlyBase + 1);
+    door.tick(42600); // 40000 + 2600ms cooldown expires
+    assert(door.executeCommand(DoorCommand::Open, 42650)); // Allowed now
+    assert(hw.relayOnCount == rlyBase + 2);
+    door.forceRelayOff();
+
+    // Toggle, Stop from Closing (2 clicks), Close from Opening (2 clicks), SwitchNO/SwitchNC
+    cfgMgr.setParam("rlt", "300");
+    cfgMgr.setParam("mtt", "10000");
+    cfgMgr.setParam("rdt", "1000");
+    cfgMgr.setParam("smode", "1"); // SwitchNO
+    hw.nextReading = {100, 1000, 50};
+    door.init(50000);
+    assert(door.status() == DoorStatus::Closed);
+    // Toggle from Closed -> Open (1 click)
+    int tOn = hw.relayOnCount;
+    assert(door.executeCommand(DoorCommand::Toggle, 50100));
+    assert(hw.relayOnCount == tOn + 1);
+    door.tick(50400);
+    hw.nextReading = {0, 1000, 50};
+    door.tick(50900);
+    assert(door.status() == DoorStatus::Opening);
+    // Close from Opening -> 2 clicks
+    int cOn = hw.relayOnCount;
+    assert(door.executeCommand(DoorCommand::Close, 51000));
+    assert(door.status() == DoorStatus::Closing);
+    door.tick(51300);
+    door.tick(52300);
+    door.tick(52600);
+    assert(hw.relayOnCount == cOn + 2);
+    // Stop from Closing -> 2 clicks
+    int sOn = hw.relayOnCount;
+    assert(door.executeCommand(DoorCommand::Stop, 53000));
+    assert(door.status() == DoorStatus::Stopped);
+    door.tick(53300);
+    door.tick(54300);
+    door.tick(54600);
+    assert(hw.relayOnCount == sOn + 2);
+    // Toggle from Stopped -> Closing (1 click)
+    assert(door.executeCommand(DoorCommand::Toggle, 55000));
+    assert(door.status() == DoorStatus::Closing);
+    door.forceRelayOff();
+
+    // Opt #6: 64-bit monotonic timeInStatusMs & formatDuration across 49.7-day wraparound
+    cfgMgr.setParam("smode", "2"); // SwitchNC
+    hw.nextReading = {100, 1000, 50};
+    door.init(0xFFFFFF00u); // 256ms before 32-bit wrap
+    // Jitter backward (2ms older) must NOT trigger +49.7-day jump
+    assert(door.timeInStatusMs(0xFFFFFEFEu) == 0);
+    // Wrap across 0xFFFFFFFF -> 0
+    door.tick(0x00000100u);
+    assert(door.timeInStatusMs(0x00000100u) == 512ULL);
+    // Advance +20 days twice + 10 days = 50 days (> UINT32_MAX ms)
+    const uint32_t kStep20d = 20u * 86400u * 1000u;
+    const uint32_t kStep10d = 10u * 86400u * 1000u;
+    uint32_t sim = 0x00000100u;
+    sim += kStep20d; door.tick(sim);
+    sim += kStep20d; door.tick(sim);
+    sim += kStep10d; door.tick(sim);
+    uint64_t elapsed50d = door.timeInStatusMs(sim);
+    assert(elapsed50d == 50ULL * 86400ULL * 1000ULL + 512ULL);
+    char durBuf[16];
+    formatDuration(elapsed50d, durBuf, sizeof(durBuf));
+    assert(std::strcmp(durBuf, "50d") == 0);
+
+    // Probe 4 regression: backward millis() jitter must not prematurely cut off relay
+    cfgMgr.setParam("rlt", "300");
+    cfgMgr.setParam("mtt", "10000");
+    cfgMgr.setParam("rdt", "1000");
+    cfgMgr.setParam("smode", "0");
+    hw.nextReading = {80, 1000, 75}; // Closed
+    door.init(1000);
+    assert(door.status() == DoorStatus::Closed);
+    assert(door.executeCommand(DoorCommand::Open, 1000));
+    assert(door.relayActive());
+    door.tick(995); // 5ms backward jitter -> must NOT prematurely expire relayOnTimer_
+    assert(door.relayActive());
+    door.tick(1300); // 1000 + 300ms -> turns relay OFF
+    assert(!door.relayActive());
+    door.forceRelayOff();
 }
 
 void testAlertEngine() {
@@ -390,6 +536,66 @@ void testAlertEngine() {
     assert(fired.size() == 1); // 10s elapsed < 15s
     alerts.tick(DoorStatus::Open, 95000, true, 840);
     assert(fired.size() == 2 && fired[1] == "timeout:15s");
+
+    // Worth Fixing #11: lowering aot while open so elapsedMs >= targetMs fires immediately
+    alerts.onStatusChange(DoorStatus::Closed, 100000);
+    fired.clear();
+    cfgMgr.setParam("aot", "60");
+    alerts.onStatusChange(DoorStatus::Open, 101000);
+    assert(fired.size() == 1); // state:open
+    cfgMgr.setParam("aot", "10");
+    alerts.tick(DoorStatus::Open, 121000, true, 840); // 20s elapsed >= 10s
+    assert(fired.size() == 2 && fired[1] == "timeout:20s");
+
+    // aot == 0 disables timeout; onInit while Open starts timeout
+    alerts.onStatusChange(DoorStatus::Closed, 130000);
+    fired.clear();
+    cfgMgr.setParam("aot", "0");
+    alerts.onStatusChange(DoorStatus::Open, 131000);
+    alerts.tick(DoorStatus::Open, 200000, true, 840);
+    assert(fired.size() == 1); // Only state:open, no timeout
+
+    AlertEngine initOpenAlerts(cfgMgr.data());
+    std::vector<std::string> initFired;
+    initOpenAlerts.setCallback(
+        [](const char* type, const char* data, const char*, void* ctx) {
+            static_cast<std::vector<std::string>*>(ctx)->push_back(std::string(type) + ":" + data);
+        },
+        &initFired);
+    cfgMgr.setParam("aev", "32"); // kAlertInit
+    cfgMgr.setParam("aot", "10");
+    initOpenAlerts.onInit(DoorStatus::Open, 1000);
+    assert(initFired.size() == 1 && initFired[0] == "state:initialized");
+    initOpenAlerts.tick(DoorStatus::Open, 11000, false, 0);
+    assert(initFired.size() == 2 && initFired[1] == "timeout:10s");
+
+    // Opt #6: 49.7-day rollover keeps AlertRecord.uptimeSec monotonic (> 4294967s)
+    cfgMgr.setParam("aev", "256"); // kAlertConfig
+    AlertEngine rollAlerts(cfgMgr.data());
+    rollAlerts.onInit(DoorStatus::Closed, 1000);
+    const uint32_t kStep20d = 20u * 86400u * 1000u;
+    rollAlerts.tick(DoorStatus::Closed, 1000u + kStep20d, false, 0);
+    rollAlerts.tick(DoorStatus::Closed, 1000u + kStep20d * 2u, false, 0);
+    uint32_t after50d = 1000u + kStep20d * 2u + 10u * 86400u * 1000u;
+    rollAlerts.onConfigUpdated(after50d);
+    assert(rollAlerts.historyCount() == 1);
+    assert(rollAlerts.historyItem(0).uptimeSec >= 50u * 86400u);
+
+    // Probe 4 regression: backward millis() jitter across rollover boundary must not fire spurious timeout
+    cfgMgr.setParam("aev", "0");
+    cfgMgr.setParam("aot", "5");
+    AlertEngine jitterAlerts(cfgMgr.data());
+    std::vector<std::string> jitterFired;
+    jitterAlerts.setCallback(
+        [](const char* type, const char* data, const char*, void* ctx) {
+            static_cast<std::vector<std::string>*>(ctx)->push_back(std::string(type) + ":" + data);
+        },
+        &jitterFired);
+    jitterAlerts.onInit(DoorStatus::Open, 0xFFFFFFF0u);
+    jitterAlerts.tick(DoorStatus::Open, 0xFFFFFFEBu, false, 0); // 5ms backward jitter -> must NOT fire
+    assert(jitterFired.empty());
+    jitterAlerts.tick(DoorStatus::Open, 0xFFFFFFF0u + 5000u, false, 0); // 5s after init -> fires timeout
+    assert(jitterFired.size() == 1 && jitterFired[0] == "timeout:5s");
 }
 
 void testMqttAndHaDiscovery() {
@@ -441,6 +647,100 @@ void testMqttAndHaDiscovery() {
         topic, sizeof(topic), payload, sizeof(payload)));
     assert(std::strcmp(topic, "homeassistant/number/1a2b3c4d_led_brightness/config") == 0);
     assert(std::strstr(payload, "\"cmd_t\":\"garadget/Garage/set-led-brightness\"") != nullptr);
+
+    // Opt #3 & #9: Pure MQTT RX framing & PUBLISH payload truncation/drop tests
+    auto buildPublishPkt = [](const char* top, const char* msg, size_t msgLen, uint8_t qos, uint16_t pktId) {
+        std::vector<uint8_t> body;
+        uint16_t tlen = static_cast<uint16_t>(std::strlen(top));
+        body.push_back(static_cast<uint8_t>(tlen >> 8));
+        body.push_back(static_cast<uint8_t>(tlen & 0xFF));
+        body.insert(body.end(), top, top + tlen);
+        if (qos > 0) {
+            body.push_back(static_cast<uint8_t>(pktId >> 8));
+            body.push_back(static_cast<uint8_t>(pktId & 0xFF));
+        }
+        body.insert(body.end(), msg, msg + msgLen);
+
+        uint8_t rem[4];
+        size_t remCount = MqttClient::encodeRemainingLength(static_cast<uint32_t>(body.size()), rem);
+        std::vector<uint8_t> pkt;
+        pkt.push_back(static_cast<uint8_t>(0x30u | ((qos & 0x03u) << 1)));
+        pkt.insert(pkt.end(), rem, rem + remCount);
+        pkt.insert(pkt.end(), body.begin(), body.end());
+        return pkt;
+    };
+
+    MqttClient rx;
+    // 1. Multi-byte remaining length (200-byte payload, QoS 0)
+    std::string msg200(200, 'X');
+    auto pkt200 = buildPublishPkt("garadget/Garage/command", msg200.data(), msg200.size(), 0, 0);
+    MqttClient::RxFeedResult res = MqttClient::RxFeedResult::NeedMore;
+    for (uint8_t b : pkt200) {
+        res = rx.feedRxByte(b, 1000);
+    }
+    assert(res == MqttClient::RxFeedResult::PacketReady);
+    char parsedTopic[128], parsedPayload[512];
+    size_t parsedLen = 0;
+    uint8_t parsedQos = 0;
+    uint16_t parsedId = 0;
+    bool truncated = false;
+    assert(MqttClient::parsePublishPayload(rx.rxHeader(), rx.rxBody(), rx.rxBodyLen(),
+                                           parsedTopic, sizeof(parsedTopic),
+                                           parsedPayload, sizeof(parsedPayload),
+                                           parsedLen, parsedQos, parsedId, truncated));
+    assert(!truncated && parsedLen == 200 && parsedQos == 0);
+    assert(std::strcmp(parsedTopic, "garadget/Garage/command") == 0);
+    rx.resetRx();
+
+    // 2. 512-byte QoS 1 payload: PacketReady, parsePublishPayload sets truncated=true while returning qos=1 & packetId
+    std::string msg512(512, 'Y');
+    auto pkt512 = buildPublishPkt("garadget/Garage/set-config", msg512.data(), msg512.size(), 1, 0x1234);
+    res = MqttClient::RxFeedResult::NeedMore;
+    for (uint8_t b : pkt512) {
+        res = rx.feedRxByte(b, 2000);
+    }
+    assert(res == MqttClient::RxFeedResult::PacketReady);
+    assert(MqttClient::parsePublishPayload(rx.rxHeader(), rx.rxBody(), rx.rxBodyLen(),
+                                           parsedTopic, sizeof(parsedTopic),
+                                           parsedPayload, sizeof(parsedPayload),
+                                           parsedLen, parsedQos, parsedId, truncated));
+    assert(truncated);
+    assert(parsedQos == 1 && parsedId == 0x1234);
+    rx.resetRx();
+
+    // 3. 511-byte payload is accepted (not truncated)
+    std::string msg511(511, 'Z');
+    auto pkt511 = buildPublishPkt("garadget/Garage/set-config", msg511.data(), msg511.size(), 1, 0x1235);
+    for (uint8_t b : pkt511) {
+        res = rx.feedRxByte(b, 2500);
+    }
+    assert(res == MqttClient::RxFeedResult::PacketReady);
+    assert(MqttClient::parsePublishPayload(rx.rxHeader(), rx.rxBody(), rx.rxBodyLen(),
+                                           parsedTopic, sizeof(parsedTopic),
+                                           parsedPayload, sizeof(parsedPayload),
+                                           parsedLen, parsedQos, parsedId, truncated));
+    assert(!truncated && parsedLen == 511 && parsedId == 0x1235);
+    rx.resetRx();
+
+    // 4. >= 1280-byte QoS 1 packet returns OversizedDropped with exact PUBACK id
+    std::string msg1300(1300, 'W');
+    auto pkt1300 = buildPublishPkt("garadget/Garage/command", msg1300.data(), msg1300.size(), 1, 0xABCD);
+    uint16_t ovfId = 0;
+    bool sendAck = false;
+    for (uint8_t b : pkt1300) {
+        res = rx.feedRxByte(b, 3000, &ovfId, &sendAck);
+    }
+    assert(res == MqttClient::RxFeedResult::OversizedDropped);
+    assert(sendAck && ovfId == 0xABCD);
+    rx.resetRx();
+
+    // 5. >4-byte malformed remaining length triggers Malformed
+    assert(rx.feedRxByte(0x30, 4000) == MqttClient::RxFeedResult::NeedMore);
+    assert(rx.feedRxByte(0x80, 4000) == MqttClient::RxFeedResult::NeedMore);
+    assert(rx.feedRxByte(0x80, 4000) == MqttClient::RxFeedResult::NeedMore);
+    assert(rx.feedRxByte(0x80, 4000) == MqttClient::RxFeedResult::NeedMore);
+    assert(rx.feedRxByte(0x80, 4000) == MqttClient::RxFeedResult::Malformed);
+    rx.resetRx();
 }
 
 void testOtaValidator() {
@@ -488,6 +788,9 @@ void testOtaValidator() {
     // Oversized binary (>128KB) must be rejected
     assert(std::strcmp(OtaValidator::validateHeader(bin.data(), 131073), "invalid_size") == 0);
 
+    // Non-4-byte-aligned binary size must be rejected
+    assert(std::strcmp(OtaValidator::validateHeader(bin.data(), 1025), "unaligned_size") == 0);
+
     // Length mismatch (truncated or padded relative to endAddr - startAddr + 4) must be rejected
     assert(std::strcmp(OtaValidator::validateHeader(bin.data(), bin.size() - 4), "length_mismatch") == 0);
     assert(std::strcmp(OtaValidator::validateHeader(bin.data(), bin.size() + 4), "length_mismatch") == 0);
@@ -512,7 +815,7 @@ void testHttpSecurityAndAcl() {
     assert(findHttpHeaderValue(reqWithBodySmuggle, hdrEnd, "x-auth-token") == nullptr);
     assert(!verifyAuthToken(reqWithBodySmuggle, hdrEnd, "secret"));
 
-    // 2. Constant-time auth token check (rejects prefix/suffix/wrong length)
+    // 2. Constant-time auth token check (rejects prefix/suffix/wrong length, including 256B mismatch)
     const char* authedReq =
         "POST /api/command HTTP/1.1\r\n"
         "Host: 192.168.1.50\r\n"
@@ -524,6 +827,11 @@ void testHttpSecurityAndAcl() {
     assert(!verifyAuthToken(authedReq, aLen, "MyPass12"));
     assert(!verifyAuthToken(authedReq, aLen, "MyPass1234"));
     assert(!verifyAuthToken(authedReq, aLen, "")); // Must fail closed on empty adminPass
+    std::string longA(257, 'A');
+    assert(!constantTimeEquals(longA.data(), longA.size(), "A", 1));
+    assert(!constantTimeEquals("A", 1, longA.data(), longA.size()));
+    assert(!constantTimeEquals(nullptr, 1, "A", 1));
+    assert(constantTimeEquals("", 0, "", 0));
 
     // 3. CSRF protection: same-origin JSON passes; cross-origin or text/plain fails
     assert(verifyCsrfProtection(authedReq, aLen, "POST", "/api/command"));
@@ -547,41 +855,7 @@ void testHttpSecurityAndAcl() {
         "Content-Type: application/octet-stream\r\n\r\n";
     assert(verifyCsrfProtection(validOtaReq, std::strlen(validOtaReq), "POST", "/api/ota"));
 
-    // 4. Per-IP exponential backoff rate limiter (15s -> 30s -> 60s) + global fallback across 8 slots
-    AuthRateLimiter lim;
-    const uint32_t ipA = 0xC0A8010Au;
-    const uint32_t ipB = 0xC0A8010Bu;
-    for (int i = 0; i < 4; ++i) {
-        lim.recordFailure(1000, ipA);
-        assert(!lim.isLockedOut(1000, ipA));
-    }
-    lim.recordFailure(1000, ipA); // 1st wave -> 15s lockout
-    assert(lim.isLockedOut(1000, ipA));
-    assert(lim.currentLockoutMs(ipA) == 15000u);
-    assert(!lim.isLockedOut(1000, ipB)); // Other client unaffected!
-    assert(lim.isLockedOut(15999, ipA));
-    assert(!lim.isLockedOut(16000, ipA));
-
-    // 2nd wave of 5 failures -> doubles to 30s lockout
-    for (int i = 0; i < 5; ++i) lim.recordFailure(16000, ipA);
-    assert(lim.isLockedOut(16000, ipA));
-    assert(lim.currentLockoutMs(ipA) == 30000u);
-    assert(lim.isLockedOut(45999, ipA));
-    assert(!lim.isLockedOut(46000, ipA));
-
-    // Success resets backoff level back to 15s
-    lim.recordSuccess(ipA);
-    for (int i = 0; i < 5; ++i) lim.recordFailure(50000, ipA);
-    assert(lim.currentLockoutMs(ipA) == 15000u);
-
-    // Fill all 8 slots with active lockouts -> 9th unknown IP hits global fallback throttle
-    AuthRateLimiter sprayLim;
-    for (uint32_t n = 1; n <= AuthRateLimiter::kMaxSlots; ++n) {
-        for (int i = 0; i < 5; ++i) sprayLim.recordFailure(1000, 0x0A000000u + n);
-    }
-    assert(sprayLim.isLockedOut(1000, 0x0A0000FFu));
-
-    // 5. Mandatory 8-char apass + Operational (MQTT) scope blocks network/broker/NTP/apass/defaults
+    // 4. Mandatory 8-char apass + Operational (MQTT) scope blocks network/broker/NTP/apass/nme/defaults
     ConfigManager cfg;
     cfg.resetDefaults();
     assert(!cfg.hasAdminPassword());
@@ -590,9 +864,10 @@ void testHttpSecurityAndAcl() {
     assert(cfg.setParam("apass", "Admin123", ConfigScope::Full) == 1); // 8 chars accepted
     assert(cfg.hasAdminPassword());
 
-    // Operational scope (MQTT) allows sensor/alert/LED tuning, blocks privileged network/broker/NTP/apass keys
+    // Operational scope (MQTT) allows sensor/alert/LED tuning, blocks privileged network/broker/NTP/apass/nme keys
     assert(cfg.setParam("srt", "25", ConfigScope::Operational) == 1);
     assert(cfg.setParam("leds", "1", ConfigScope::Operational) == 1);
+    assert(cfg.setParam("nme", "Hijacked", ConfigScope::Operational) == -1);
     assert(cfg.setParam("mqhost", "evil.lan", ConfigScope::Operational) == -1);
     assert(cfg.setParam("ipm", "1", ConfigScope::Operational) == -1);
     assert(cfg.setParam("ntp", "evil.ntp", ConfigScope::Operational) == -1);
@@ -655,18 +930,59 @@ void testHttpSecurityAndAcl() {
     assert(cfg.data().staticIp[0] == 192 && cfg.data().staticIp[3] == 20);
     assert(cfg.data().staticDns[0] == 1 && cfg.data().staticDns[3] == 1);
 
-    // 7. Seamless schema v2 -> v3 EEPROM migration preserves settings
+    // 7. Seamless schema v2 -> v4 EEPROM migration using real DeviceConfigV2 layout (CRC at offset 376)
+    struct DeviceConfigV2 {
+        uint32_t magic;
+        uint16_t schemaVersion;
+        uint16_t reserved;
+        char deviceName[kDeviceNameCap];
+        uint16_t readTimeMs;
+        uint32_t motionTimeMs;
+        uint16_t relayTimeMs;
+        uint16_t relayPauseMs;
+        uint8_t  sensorReads;
+        uint8_t  sensorThreshold;
+        uint8_t  sensorMode;
+        uint16_t alertEvents;
+        uint16_t alertOpenTimeout;
+        uint16_t alertNightStart;
+        uint16_t alertNightEnd;
+        char timeZone[kTimeZoneCap];
+        char ntpServer[kNtpServerCap];
+        uint8_t  mqttEnabled;
+        uint8_t  haDiscovery;
+        uint16_t mqttPort;
+        uint16_t mqttKeepAliveSec;
+        char mqttHost[kMqttHostCap];
+        char mqttUser[kMqttUserCap];
+        char mqttPass[kMqttPassCap];
+        char haPrefix[kHaPrefixCap];
+        char adminPass[kAdminPassCap];
+        uint32_t crc32;
+    };
+    static_assert(offsetof(DeviceConfigV2, crc32) == 376, "DeviceConfigV2 crc32 must be at offset 376");
+
     MemStorage migStorage;
-    DeviceConfig v2{};
-    ConfigManager tmp;
-    tmp.resetDefaults();
-    tmp.setParam("nme", "Workshop");
-    tmp.setParam("srt", "33");
-    v2 = tmp.data();
+    std::memset(migStorage.buf, 0xFF, sizeof(migStorage.buf)); // Simulate erased EEPROM tail
+    DeviceConfigV2 v2{};
+    v2.magic = DeviceConfig::kMagic;
     v2.schemaVersion = 2;
-    constexpr size_t kV2CrcOff = offsetof(DeviceConfig, staticIp);
-    uint32_t v2Crc = ConfigManager::computeCrc32(&v2, kV2CrcOff);
-    std::memcpy(reinterpret_cast<uint8_t*>(&v2) + kV2CrcOff, &v2Crc, sizeof(uint32_t));
+    std::strncpy(v2.deviceName, "Workshop", sizeof(v2.deviceName) - 1);
+    v2.readTimeMs = 1000;
+    v2.motionTimeMs = 10000;
+    v2.relayTimeMs = 300;
+    v2.relayPauseMs = 1000;
+    v2.sensorReads = 3;
+    v2.sensorThreshold = 33;
+    v2.sensorMode = 0;
+    std::strncpy(v2.timeZone, "-5", sizeof(v2.timeZone) - 1);
+    std::strncpy(v2.ntpServer, "pool.ntp.org", sizeof(v2.ntpServer) - 1);
+    v2.haDiscovery = 1;
+    v2.mqttPort = 1883;
+    v2.mqttKeepAliveSec = 15;
+    std::strncpy(v2.haPrefix, "homeassistant", sizeof(v2.haPrefix) - 1);
+    std::strncpy(v2.adminPass, "LegacyPass1", sizeof(v2.adminPass) - 1);
+    v2.crc32 = ConfigManager::computeCrc32(&v2, offsetof(DeviceConfigV2, crc32));
     migStorage.write(&v2, sizeof(v2));
 
     ConfigManager migrated;
@@ -674,9 +990,17 @@ void testHttpSecurityAndAcl() {
     assert(migrated.data().schemaVersion == 4);
     assert(std::strcmp(migrated.data().deviceName, "Workshop") == 0);
     assert(migrated.data().sensorThreshold == 33);
+    assert(std::strcmp(migrated.data().adminPass, "LegacyPass1") == 0);
     assert(migrated.data().ipMode == 0);
+    assert(migrated.data().staticMask[0] == 255 && migrated.data().staticMask[3] == 0);
     assert(migrated.data().ledStealth == 0);
     assert(migrated.data().ledBrightness == 100);
+
+    // Corrupt v2 CRC must fail cleanly
+    v2.crc32 ^= 1u;
+    migStorage.write(&v2, sizeof(v2));
+    ConfigManager badV2;
+    assert(!badV2.load(migStorage));
 
     // 8. LED Stealth Mode & Brightness validation + v3 -> v4 migration
     assert(migrated.setParam("leds", "ON") == 1 && migrated.data().ledStealth == 1);

@@ -19,7 +19,28 @@ namespace garadget {
 namespace {
 
 TCPServer gHttpServer(80);
-AuthRateLimiter gAuthLimiter;
+
+bool writeAllBounded(TCPClient& client, const uint8_t* data, size_t len, uint32_t stallTimeoutMs = 2000u) {
+    if (!data || len == 0) return true;
+    size_t sent = 0;
+    uint32_t lastProgressMs = millis();
+    while (sent < len && client.connected()) {
+        ApplicationWatchdog::checkin();
+        size_t chunk = (len - sent > 512u) ? 512u : (len - sent);
+        int w = static_cast<int>(client.write(data + sent, chunk, 500u));
+        ApplicationWatchdog::checkin();
+        if (w > 0) {
+            sent += static_cast<size_t>(w);
+            lastProgressMs = millis();
+        } else {
+            if (static_cast<uint32_t>(millis() - lastProgressMs) >= stallTimeoutMs) {
+                return false;
+            }
+            delay(5);
+        }
+    }
+    return sent == len;
+}
 
 void sendTextResponse(TCPClient& client, int statusCode, const char* statusText,
                       const char* contentType, const char* body, size_t bodyLen) {
@@ -36,16 +57,12 @@ void sendTextResponse(TCPClient& client, int statusCode, const char* statusText,
         statusCode, statusText, contentType, static_cast<unsigned long>(bodyLen));
     if (hlen > 0) {
         size_t hdrWriteLen = (static_cast<size_t>(hlen) >= sizeof(hdr)) ? (sizeof(hdr) - 1) : static_cast<size_t>(hlen);
-        client.write(reinterpret_cast<const uint8_t*>(hdr), hdrWriteLen);
+        if (!writeAllBounded(client, reinterpret_cast<const uint8_t*>(hdr), hdrWriteLen)) {
+            return;
+        }
     }
     if (body && bodyLen > 0) {
-        size_t sent = 0;
-        while (sent < bodyLen && client.connected()) {
-            size_t chunk = (bodyLen - sent > 512) ? 512 : (bodyLen - sent);
-            int w = client.write(reinterpret_cast<const uint8_t*>(body + sent), chunk);
-            if (w <= 0) break;
-            sent += static_cast<size_t>(w);
-        }
+        writeAllBounded(client, reinterpret_cast<const uint8_t*>(body), bodyLen);
     }
 }
 
@@ -65,16 +82,12 @@ void sendGzipHtml(TCPClient& client, const unsigned char* data, size_t len) {
         static_cast<unsigned long>(len));
     if (hlen > 0) {
         size_t hdrWriteLen = (static_cast<size_t>(hlen) >= sizeof(hdr)) ? (sizeof(hdr) - 1) : static_cast<size_t>(hlen);
-        client.write(reinterpret_cast<const uint8_t*>(hdr), hdrWriteLen);
+        if (!writeAllBounded(client, reinterpret_cast<const uint8_t*>(hdr), hdrWriteLen)) {
+            return;
+        }
     }
 
-    size_t sent = 0;
-    while (sent < len && client.connected()) {
-        size_t chunk = (len - sent > 512) ? 512 : (len - sent);
-        int w = client.write(data + sent, chunk);
-        if (w <= 0) break;
-        sent += static_cast<size_t>(w);
-    }
+    writeAllBounded(client, data, len);
 }
 
 // Reads up to `want` bytes from TCPClient with an idle timeout.
@@ -144,7 +157,7 @@ void handleOtaUpload(TCPClient& client, DoorController& door, const DeviceConfig
     // Handle HTTP/1.1 Expect: 100-continue (sent by curl for uploads > 1 KB)
     if (findHttpHeaderValue(reqHeaders, headerLen, "expect") != nullptr) {
         const char* cont = "HTTP/1.1 100 Continue\r\n\r\n";
-        client.write(reinterpret_cast<const uint8_t*>(cont), std::strlen(cont));
+        client.write(reinterpret_cast<const uint8_t*>(cont), std::strlen(cont), 500u);
     }
 
     static constexpr size_t kChunkSize = 512;
@@ -251,6 +264,7 @@ void handleOtaUpload(TCPClient& client, DoorController& door, const DeviceConfig
     int finishRc = Spark_Finish_Firmware_Update(desc, 1 /* SUCCESS */, nullptr);
     if (finishRc != 0) {
         Log.error("OTA: Device OS finish/validate failed (rc=%d)", finishRc);
+        Spark_Finish_Firmware_Update(desc, 0 /* CANCEL */, nullptr);
         sendOtaError(client, 400, "Bad Request", "os_validation_failed");
         client.flush();
         client.stop();
@@ -310,7 +324,7 @@ void WebServer::init() {
     started_ = false;
 }
 
-void WebServer::tick(uint32_t nowMs) {
+void WebServer::tick(uint32_t nowMs, uint64_t uptimeMs) {
     if (!wifi_.isReady() || wifi_.isListening()) {
         if (started_) {
             gHttpServer.stop();
@@ -412,7 +426,7 @@ void WebServer::tick(uint32_t nowMs) {
     }
 
     // All API endpoints require an admin password to be configured (via SoftAP or USB Serial — never claimable on LAN),
-    // followed by constant-time auth + per-IP exponential rate limiting.
+    // followed by constant-time X-Auth-Token verification.
     if (std::strncmp(path, "/api/", 5) == 0) {
         if (!config_.hasAdminPassword()) {
             const char* err = "{\"ok\":false,\"error\":\"password_setup_required\"}";
@@ -421,27 +435,13 @@ void WebServer::tick(uint32_t nowMs) {
             client.stop();
             return;
         }
-        IPAddress rip = client.remoteIP();
-        uint32_t clientIp = (static_cast<uint32_t>(rip[0]) << 24) |
-                            (static_cast<uint32_t>(rip[1]) << 16) |
-                            (static_cast<uint32_t>(rip[2]) << 8) |
-                            static_cast<uint32_t>(rip[3]);
-        if (gAuthLimiter.isLockedOut(nowMs, clientIp)) {
-            const char* err = "{\"ok\":false,\"error\":\"rate_limited\"}";
-            sendTextResponse(client, 429, "Too Many Requests", "application/json", err, std::strlen(err));
-            client.flush();
-            client.stop();
-            return;
-        }
         if (!verifyAuthToken(reqBuf, hdrLen, config_.data().adminPass)) {
-            gAuthLimiter.recordFailure(nowMs, clientIp);
             const char* err = "{\"ok\":false,\"error\":\"unauthorized\"}";
             sendTextResponse(client, 401, "Unauthorized", "application/json", err, std::strlen(err));
             client.flush();
             client.stop();
             return;
         }
-        gAuthLimiter.recordSuccess(clientIp);
     }
 
     // Streaming binary OTA firmware upload (reject while door relay sequence is active)
@@ -463,8 +463,10 @@ void WebServer::tick(uint32_t nowMs) {
         char dur[16];
         char up[16];
         char id[32], ssid[40], ip[20], snet[20], gway[20], dns[20], mac[24];
-        formatDuration(door_.timeInStatusMs(nowMs), dur, sizeof(dur));
-        formatDuration(nowMs, up, sizeof(up));
+        uint32_t statusNowMs = millis();
+        uint64_t upNowMs = uptimeMs + static_cast<uint32_t>(statusNowMs - nowMs);
+        formatDuration(door_.timeInStatusMs(statusNowMs), dur, sizeof(dur));
+        formatDuration(upNowMs, up, sizeof(up));
         wifi_.formatDeviceId(id, sizeof(id));
         wifi_.formatSsid(ssid, sizeof(ssid));
         wifi_.formatIp(ip, sizeof(ip));
@@ -472,7 +474,6 @@ void WebServer::tick(uint32_t nowMs) {
         wifi_.formatGateway(gway, sizeof(gway));
         wifi_.formatDns(dns, sizeof(dns));
         wifi_.formatMac(mac, sizeof(mac));
-        String sysVer = System.version();
 
         char timeStr[24] = "";
         if (Time.isValid()) {
@@ -498,7 +499,7 @@ void WebServer::tick(uint32_t nowMs) {
         w.keyBool("ntpSynced", sntp_.isSynced());
         w.keyString("localTime", timeStr);
         w.keyString("ver", kFirmwareVersion);
-        w.keyString("sys", sysVer.c_str());
+        w.keyString("sys", wifi_.systemVersion());
         w.keyString("id", id);
         w.keyString("ssid", ssid);
         w.keyString("ip", ip);
@@ -529,8 +530,7 @@ void WebServer::tick(uint32_t nowMs) {
         wifi_.formatSsid(ssid, sizeof(ssid));
         wifi_.formatIp(ip, sizeof(ip));
         wifi_.formatMac(mac, sizeof(mac));
-        String sysVer = System.version();
-        config_.toJson(respBuf, sizeof(respBuf), id, sysVer.c_str(), ssid, ip, mac);
+        config_.toJson(respBuf, sizeof(respBuf), id, wifi_.systemVersion(), ssid, ip, mac);
         sendTextResponse(client, 200, "OK", "application/json", respBuf, std::strlen(respBuf));
     } else if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/config") == 0) {
         int res = config_.applyJsonConfig(body, bodyLen);
@@ -540,7 +540,7 @@ void WebServer::tick(uint32_t nowMs) {
         } else {
             if (res > 0) {
                 config_.save(storage_);
-                alerts_.onConfigUpdated(nowMs);
+                alerts_.onConfigUpdated(millis());
                 if (onConfigSaved_) onConfigSaved_(hookCtx_);
             }
             const char* ok = "{\"ok\":true}";
@@ -559,7 +559,7 @@ void WebServer::tick(uint32_t nowMs) {
         };
         parseFlatJsonObject(body, bodyLen, cb, &ctx);
         DoorCommand dc = parseDoorCommand(ctx.cmd);
-        if (dc != DoorCommand::None && door_.executeCommand(dc, nowMs)) {
+        if (dc != DoorCommand::None && door_.executeCommand(dc, millis())) {
             const char* ok = "{\"ok\":true}";
             sendTextResponse(client, 200, "OK", "application/json", ok, std::strlen(ok));
         } else {

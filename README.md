@@ -72,11 +72,16 @@ particle flash --local garadget.bin
 
 > **Troubleshooting:** If any command in Step B says no device was found, manually put the Garadget into **DFU Mode** (hold **`M`** + **`R`**, release **`R`**, keep holding **`M`** until the LED blinks **yellow**), then re-run that command.
 
+### Upgrade Notes
+
+- **Upgrading from legacy v1.26**: Requires flashing the Device OS 3.3.1 bootloader + system parts over USB first. Legacy EEPROM resets to defaults, so the device boots into SoftAP setup mode (`Photon-XXXX` → `http://192.168.0.1/`).
+- **Upgrading from v3.0.0–v3.2.0**: Existing settings and saved Wi-Fi credentials are preserved. However, if no Web Admin Password (`apass`) was configured previously, the device boots into SoftAP setup mode (`Photon-XXXX` → `http://192.168.0.1/`). Use **Set Admin Password Only (Keep Current Wi-Fi)** in the SoftAP UI (or `set apass=...` over USB Serial) to configure a password without re-entering Wi-Fi credentials.
+
 ---
 
 ## Setup & Usage
 
-1. **Connect to Wi-Fi & Set Admin Password**: If no Wi-Fi or Web Admin Password is set (or hold **`M`** for 3s until the LED blinks **dark blue**), the device starts its `Photon-XXXX` setup hotspot. Open **`http://192.168.0.1/`** to configure your Wi-Fi, **Web Admin Password** (minimum 8 characters, required), and optional MQTT settings. You can also use Wi-Fi Setup Mode at any time to set or reset a forgotten Web Admin Password while keeping your existing Wi-Fi.
+1. **Connect to Wi-Fi & Set Admin Password**: If no Wi-Fi or Web Admin Password is set (or hold **`M`** for 3s until the LED blinks **dark blue**), the device starts its `Photon-XXXX` setup hotspot. Open **`http://192.168.0.1/`** to configure your Wi-Fi, **Web Admin Password** (8–31 printable ASCII characters, required), and optional MQTT settings. You can also use Wi-Fi Setup Mode at any time to set or reset a forgotten Web Admin Password while keeping your existing Wi-Fi.
 2. **Open the Web UI**: Find the device's IP in your router (or type `status` over USB serial at `115200` baud), visit **`http://<garadget-ip>/`**, and sign in with your Web Admin Password.
 3. **Connect Home Assistant**: In the **MQTT & HA** tab, enter your broker host/IP and credentials. The device appears automatically under **Settings → Devices & Services → MQTT** with a direct **Visit** link to the Web UI.
 4. **Calibrate**: Use the live **Reflection %** meter on the Dashboard to set **Reflection Threshold (`srt`)** between your open and closed readings, and match **Door Motion Time (`mtt`)** to your door's travel time.
@@ -85,9 +90,9 @@ particle flash --local garadget.bin
 
 ## Security & Trust Model
 
-- **Mandatory Admin Password (No LAN Claim Window)**: The device will not join the LAN with an empty Web Admin Password. If EEPROM is fresh, factory-reset, or corrupt, it automatically enters SoftAP setup mode (`192.168.0.1`). Passwords require at least **8 characters** and can only be initialized or reset via SoftAP (physical proximity) or USB Serial (`set apass=...`).
+- **Mandatory Admin Password (No LAN Claim Window)**: The device will not join the LAN with an empty Web Admin Password. If EEPROM is fresh, factory-reset, or corrupt, it automatically enters SoftAP setup mode (`192.168.0.1`). Passwords require **8–31 printable ASCII characters** and can only be initialized or reset via SoftAP (physical proximity) or USB Serial (`set apass=...`).
 - **Admin Password = Full Code Execution**: Anyone who knows the Web Admin Password can upload and flash any valid Particle P1 firmware binary over **Local Web OTA** (`POST /api/ota`). The OTA validator verifies the P1 header, flash bounds, exact length, and IEEE 802.3 CRC32 (integrity against corruption/wrong platform), not cryptographic signatures. Treat the admin password with the same care as root/admin credentials.
-- **Brute-Force & CSRF Protection**: `/api/*` endpoints enforce constant-time `X-Auth-Token` checks, same-origin + non-simple `Content-Type` CSRF checks, and per-IP exponential rate limiting (`15s → 30s → 60s → 120s → 300s` across 8 tracked IP slots with global spray fallback).
+- **Auth & CSRF Protection**: `/api/*` endpoints enforce constant-time `X-Auth-Token` checks plus same-origin and non-simple `Content-Type` CSRF checks. Local LAN rate limiting is intentionally omitted so legitimate automation clients and browser tabs on trusted LANs cannot lock each other out on this low-power controller.
 - **Scoped MQTT Access**: `garadget/<name>/set-config` over MQTT is limited to operational sensor, door timing, alert, timezone, and LED parameters — it cannot change `apass`, static IP/network settings, MQTT broker credentials, NTP server, or reset factory defaults.
 - **Local LAN Transport**: Due to Particle P1 RAM limits, LAN HTTP (port 80) and MQTT (port 1883) run unencrypted on your local network. Keep the device on a trusted LAN/IoT VLAN and do not port-forward it to the internet.
 
@@ -136,7 +141,7 @@ After `make toolchain` finishes, you'll have:
 # Run native C++17 host unit tests
 make test
 
-# Embed gzipped Web UI & compile target/garadget.bin (~90 KB / 128 KB P1 user slot)
+# Embed gzipped Web UI & compile target/garadget.bin (~108 KB / 128 KB P1 user slot)
 make firmware
 ```
 
@@ -149,6 +154,7 @@ particle flash --local .toolchain/device-os-bins/3.3.1/p1-system-part2@3.3.1.bin
 particle flash --local target/garadget.bin
 
 # Or raw dfu-util (device in DFU blinking-yellow mode; bootloader still requires Listening Mode)
+# Note: make flash-os exits DFU mode after flashing system-part2 (:leave); re-enter DFU mode before make flash
 make flash-os
 make flash
 ```
@@ -181,20 +187,20 @@ Default topic root for Device Name `Garage`:
 <summary><strong>Local REST API & USB Serial CLI</strong></summary>
 
 ### REST API (`http://<garadget-ip>`)
-All `/api/*` endpoints require a configured Web Admin Password (`apass`, min 8 chars, initialized via SoftAP or USB Serial) and header `X-Auth-Token: <password>`.
+All `/api/*` endpoints require a configured Web Admin Password (`apass`, 8–31 printable ASCII characters, initialized via SoftAP or USB Serial) and header `X-Auth-Token: <password>`. State-changing `POST /api/{config,command,system}` requests require `Content-Type: application/json`, and `POST /api/ota` requires `Content-Type: application/octet-stream`.
 
 | Method & Path | Description |
 | --- | --- |
 | `GET /` | Gzipped Web UI dashboard |
 | `GET /api/status` | Live door state, sensor readings, network, MQTT, NTP, memory & alert history |
 | `GET /api/config` | Current configuration JSON (passwords masked as boolean flags) |
-| `POST /api/config` | Update configuration parameters (JSON body) |
-| `POST /api/command` | Execute door command: `{"command":"open\|close\|stop\|toggle"}` |
-| `POST /api/system` | Execute action: `{"action":"scan\|sync-time\|ha-rediscover\|wifi-setup\|clear-wifi\|reboot\|factory-reset"}` |
-| `POST /api/ota` | Stream raw `garadget.bin` (`application/octet-stream`) for validated local OTA flash (`503` if relay busy) |
+| `POST /api/config` | Update configuration parameters (`Content-Type: application/json`) |
+| `POST /api/command` | Execute door command (`Content-Type: application/json`): `{"command":"open\|close\|stop\|toggle"}` |
+| `POST /api/system` | Execute action (`Content-Type: application/json`): `{"action":"scan\|sync-time\|ha-rediscover\|wifi-setup\|clear-wifi\|reboot\|factory-reset"}` |
+| `POST /api/ota` | Stream raw `garadget.bin` (`Content-Type: application/octet-stream`) for validated local OTA flash (`503` if relay busy) |
 
 ### USB Serial CLI (`115200` baud)
-`help` · `status` · `config` · `set key=val|k=v` · `open` · `close` · `stop` · `toggle` · `scan` · `wifi-setup` · `reboot` · `factory-reset`
+`help` · `status` · `config` · `set key=val|k=v` · `open` · `close` · `stop` · `toggle` · `scan` · `wifi-setup` · `clear-wifi` · `reboot` · `factory-reset`
 
 </details>
 

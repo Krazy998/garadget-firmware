@@ -130,6 +130,10 @@ public:
     const DeviceConfig& data() const { return cfg_; }
     DeviceConfig& mutableData() { return cfg_; }
     const Timezone& timezone() const { return tz_; }
+    void restore(const DeviceConfig& cfgBackup, const Timezone& tzBackup) {
+        cfg_ = cfgBackup;
+        tz_ = tzBackup;
+    }
 
     // Builds an MQTT-safe topic slug from deviceName (alphanumeric, '-', '_'; falls back to fallbackId).
     void buildTopicId(char* out, size_t outCap, const char* fallbackId) const;

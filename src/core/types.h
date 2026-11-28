@@ -106,19 +106,19 @@ inline const char* sensorModeToString(SensorMode mode) {
 }
 
 // Formats milliseconds into compact Garadget duration string: 0-119s, 2-119m, 2-47h, 2+d
-inline void formatDuration(uint32_t elapsedMs, char* out, size_t outSize) {
+inline void formatDuration(uint64_t elapsedMs, char* out, size_t outSize) {
     if (!out || outSize == 0) return;
-    uint32_t value = elapsedMs / 1000u;
+    uint64_t value = elapsedMs / 1000ULL;
     char unit = 's';
-    if (value >= 120u) {
+    if (value >= 120ULL) {
         unit = 'm';
-        value /= 60u;
-        if (value >= 120u) {
+        value /= 60ULL;
+        if (value >= 120ULL) {
             unit = 'h';
-            value /= 60u;
-            if (value >= 48u) {
+            value /= 60ULL;
+            if (value >= 48ULL) {
                 unit = 'd';
-                value /= 24u;
+                value /= 24ULL;
             }
         }
     }

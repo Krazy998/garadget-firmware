@@ -290,6 +290,7 @@ void HaMqttBridge::init(uint32_t nowMs) {
 
 void HaMqttBridge::reconfigure(uint32_t nowMs) {
     client_.disconnect();
+    client_.invalidateDnsCache();
     refreshTopicId();
     backoffMs_ = 2000;
     discoveryStep_ = kDiscoveryEntityCount;
@@ -559,10 +560,9 @@ void HaMqttBridge::publishConfig() {
     wifi_.formatSsid(ssid, sizeof(ssid));
     wifi_.formatIp(ip, sizeof(ip));
     wifi_.formatMac(mac, sizeof(mac));
-    String sysVer = System.version();
 
     static char payload[1152];
-    if (!config_.toJson(payload, sizeof(payload), deviceId_, sysVer.c_str(), ssid, ip, mac)) {
+    if (!config_.toJson(payload, sizeof(payload), deviceId_, wifi_.systemVersion(), ssid, ip, mac)) {
         Log.warn("MQTT: config JSON truncated, skipped publish");
         return;
     }

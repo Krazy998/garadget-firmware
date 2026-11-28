@@ -23,33 +23,64 @@ enum class SoftApOp : uint8_t {
     ClearWifi,
 };
 
-// Cross-thread staging slots: softapPageHandler (system thread) stages requests here and waits briefly
-// while tickSoftApPortal() (application thread) exclusively accesses gSoftApConfig & EEPROM.
-volatile SoftApOp gPendingOp = SoftApOp::None;
-volatile bool gOpBusy = false;
-volatile bool gOpDone = false;
-volatile int gOpResult = -1;
+enum class OpState : uint8_t {
+    Idle = 0,
+    Reserved = 1,
+    Pending = 2,
+    Processing = 3,
+    Done = 4,
+};
+
+// Cross-thread staging slots with exclusive single-thread ownership enforced by gOpState:
+// Idle/Done -> (HTTP) Reserved -> Pending -> (App) Processing -> Done -> (HTTP) Idle.
+uint8_t gOpState = static_cast<uint8_t>(OpState::Idle);
+SoftApOp gPendingOp = SoftApOp::None;
+int gOpResult = -1;
 char gJsonOutBuf[1152]{};
 char gSaveInBuf[1025]{};
 size_t gSaveInLen = 0;
 
-bool runStagedOp(SoftApOp op, uint32_t timeoutMs = 500u) {
-    if (gOpBusy) return false;
-    gOpBusy = true;
-    gOpResult = -1;
-    gOpDone = false;
+bool acquireStagingSlot() {
+    uint8_t cur = __atomic_load_n(&gOpState, __ATOMIC_ACQUIRE);
+    while (cur == static_cast<uint8_t>(OpState::Idle) ||
+           cur == static_cast<uint8_t>(OpState::Done)) {
+        if (__atomic_compare_exchange_n(&gOpState, &cur,
+                                        static_cast<uint8_t>(OpState::Reserved),
+                                        false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void releaseStagingSlot() {
+    __atomic_store_n(&gOpState, static_cast<uint8_t>(OpState::Idle), __ATOMIC_RELEASE);
+}
+
+bool submitAndWait(SoftApOp op, uint32_t timeoutMs = 500u) {
     gPendingOp = op;
+    gOpResult = -1;
+    __atomic_store_n(&gOpState, static_cast<uint8_t>(OpState::Pending), __ATOMIC_RELEASE);
 
     uint32_t start = millis();
-    while (!gOpDone && static_cast<uint32_t>(millis() - start) < timeoutMs) {
+    while (static_cast<uint32_t>(millis() - start) < timeoutMs) {
+        if (__atomic_load_n(&gOpState, __ATOMIC_ACQUIRE) == static_cast<uint8_t>(OpState::Done)) {
+            return true;
+        }
         delay(1);
     }
-    bool completed = gOpDone;
-    if (!completed) {
-        gPendingOp = SoftApOp::None;
+
+    uint8_t expected = static_cast<uint8_t>(OpState::Pending);
+    if (__atomic_compare_exchange_n(&gOpState, &expected,
+                                    static_cast<uint8_t>(OpState::Idle),
+                                    false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return false;
     }
-    gOpBusy = false;
-    return completed;
+    if (expected == static_cast<uint8_t>(OpState::Done)) {
+        return true;
+    }
+    // App thread is currently Processing: leave state untouched so it completes safely to Done.
+    return false;
 }
 } // namespace
 
@@ -66,9 +97,13 @@ void initSoftApPortal(ConfigManager* config,
 }
 
 void tickSoftApPortal(uint32_t /*nowMs*/) {
+    uint8_t expected = static_cast<uint8_t>(OpState::Pending);
+    if (!__atomic_compare_exchange_n(&gOpState, &expected,
+                                    static_cast<uint8_t>(OpState::Processing),
+                                    false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+        return;
+    }
     SoftApOp op = gPendingOp;
-    if (op == SoftApOp::None) return;
-    gPendingOp = SoftApOp::None;
 
     int rc = -1;
     if (op == SoftApOp::LoadConfig && gSoftApConfig && gSoftApWifi) {
@@ -77,8 +112,7 @@ void tickSoftApPortal(uint32_t /*nowMs*/) {
         gSoftApWifi->formatSsid(ssid, sizeof(ssid));
         gSoftApWifi->formatIp(ip, sizeof(ip));
         gSoftApWifi->formatMac(mac, sizeof(mac));
-        String sysVer = System.version();
-        bool ok = gSoftApConfig->toJson(gJsonOutBuf, sizeof(gJsonOutBuf), id, sysVer.c_str(), ssid, ip, mac);
+        bool ok = gSoftApConfig->toJson(gJsonOutBuf, sizeof(gJsonOutBuf), id, gSoftApWifi->systemVersion(), ssid, ip, mac);
         if (!ok) {
             Log.warn("SoftAP: /load-config JSON truncated");
         }
@@ -92,11 +126,12 @@ void tickSoftApPortal(uint32_t /*nowMs*/) {
         rc = 0;
     } else if (op == SoftApOp::SaveConfig && gSoftApConfig && gSoftApStorage) {
         DeviceConfig backup = gSoftApConfig->data();
+        Timezone tzBackup = gSoftApConfig->timezone();
         // Physical/local SoftAP setup is the sanctioned channel for initial Web Admin Password setup & reset
         rc = gSoftApConfig->applyJsonConfig(gSaveInBuf, gSaveInLen, ConfigScope::Full);
         if (rc >= 0 && !gSoftApConfig->hasAdminPassword()) {
             // Server-side enforcement: SoftAP setup must result in a configured Web Admin Password
-            gSoftApConfig->mutableData() = backup;
+            gSoftApConfig->restore(backup, tzBackup);
             rc = -1;
         }
         if (rc >= 0) {
@@ -111,7 +146,7 @@ void tickSoftApPortal(uint32_t /*nowMs*/) {
     }
 
     gOpResult = rc;
-    gOpDone = true;
+    __atomic_store_n(&gOpState, static_cast<uint8_t>(OpState::Done), __ATOMIC_RELEASE);
 }
 
 void softapPageHandler(const char* url,
@@ -152,18 +187,33 @@ void softapPageHandler(const char* url,
     }
 
     if (std::strcmp(url, "/load-config") == 0 && gSoftApConfig && gSoftApWifi) {
-        if (runStagedOp(SoftApOp::LoadConfig) && gOpResult == 0) {
-            cb(cbArg, 0, 200, "application/json", nullptr);
-            response->write(gJsonOutBuf);
-        } else {
-            cb(cbArg, 0, 503, "application/json", nullptr);
-            response->write("{\"r\":-1}");
+        if (acquireStagingSlot()) {
+            if (submitAndWait(SoftApOp::LoadConfig)) {
+                int rc = gOpResult;
+                if (rc == 0) {
+                    cb(cbArg, 0, 200, "application/json", nullptr);
+                    response->write(gJsonOutBuf);
+                } else {
+                    cb(cbArg, 0, 503, "application/json", nullptr);
+                    response->write("{\"r\":-1}");
+                }
+                releaseStagingSlot();
+                return;
+            }
         }
+        cb(cbArg, 0, 503, "application/json", nullptr);
+        response->write("{\"r\":-1}");
         return;
     }
 
     if (std::strcmp(url, "/clear-wifi") == 0 && gSoftApWifi) {
-        bool ok = runStagedOp(SoftApOp::ClearWifi) && gOpResult == 0;
+        bool ok = false;
+        if (acquireStagingSlot()) {
+            if (submitAndWait(SoftApOp::ClearWifi)) {
+                ok = (gOpResult == 0);
+                releaseStagingSlot();
+            }
+        }
         cb(cbArg, 0, ok ? 200 : 503, "application/json", nullptr);
         response->write(ok ? "{\"r\":0}" : "{\"r\":-1}");
         return;
@@ -179,18 +229,23 @@ void softapPageHandler(const char* url,
 
     if (std::strcmp(url, "/save-config") == 0 && gSoftApConfig && gSoftApStorage && request) {
         int rc = -1;
-        if (!gOpBusy && request->bytes_left > 0 && request->bytes_left <= 1024) {
+        if (request->bytes_left > 0 && request->bytes_left <= 1024) {
             char* body = request->fetch_as_string();
             if (body) {
                 size_t blen = std::strlen(body);
-                if (blen < sizeof(gSaveInBuf)) {
+                if (blen < sizeof(gSaveInBuf) && acquireStagingSlot()) {
                     std::memcpy(gSaveInBuf, body, blen + 1);
                     gSaveInLen = blen;
-                    if (runStagedOp(SoftApOp::SaveConfig)) {
+                    std::free(body);
+                    body = nullptr;
+                    if (submitAndWait(SoftApOp::SaveConfig)) {
                         rc = gOpResult;
+                        releaseStagingSlot();
                     }
                 }
-                std::free(body);
+                if (body) {
+                    std::free(body);
+                }
             }
         }
         cb(cbArg, 0, 200, "application/json", nullptr);

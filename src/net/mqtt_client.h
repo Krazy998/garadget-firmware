@@ -45,6 +45,7 @@ public:
     // Attempts TCP + MQTT CONNECT (non-blocking CONNACK wait).
     bool connect(const Options& opts, uint32_t nowMs);
     void disconnect();
+    void invalidateDnsCache();
 
     // Non-blocking pump: processes incoming bytes, keepalive pings, and timeouts.
     void tick(uint32_t nowMs);
@@ -57,9 +58,30 @@ public:
     bool publish(const char* topic, const uint8_t* payload, size_t len, bool retain = false);
     bool subscribe(const char* topic, uint8_t qos = 0);
 
-    // Pure helpers (also unit-testable on host)
+    enum class RxFeedResult : uint8_t {
+        NeedMore = 0,
+        PacketReady,
+        OversizedDropped,
+        Malformed,
+    };
+
+    // Pure helpers & RX framing/parsing (also unit-testable on host)
     static size_t encodeRemainingLength(uint32_t remLen, uint8_t out[4]);
     static bool parseIpv4(const char* str, uint8_t out[4]);
+    static bool parsePublishPayload(uint8_t header, const uint8_t* body, size_t bodyLen,
+                                    char* outTopic, size_t topicCap,
+                                    char* outPayload, size_t payloadCap,
+                                    size_t& outPayloadLen,
+                                    uint8_t& outQos, uint16_t& outPacketId,
+                                    bool& outTruncated);
+
+    RxFeedResult feedRxByte(uint8_t byte, uint32_t nowMs,
+                            uint16_t* outOvfPubAckId = nullptr,
+                            bool* outSendPubAck = nullptr);
+    void resetRx();
+    uint8_t rxHeader() const { return rxHeader_; }
+    const uint8_t* rxBody() const { return rxBuf_; }
+    size_t rxBodyLen() const { return rxPos_; }
 
 private:
     enum class RxStage : uint8_t {
@@ -68,7 +90,6 @@ private:
         Body,
     };
 
-    void resetRx();
     void closeTransport();
     bool sendPacket(uint8_t fixedHeader, const uint8_t* body, size_t bodyLen);
     void pumpIncoming(uint32_t nowMs);
@@ -103,6 +124,13 @@ private:
     ConnectCallback onConnect_ = nullptr;
     MessageCallback onMessage_ = nullptr;
     void* cbCtx_ = nullptr;
+
+    char resolvedHost_[64]{};
+    uint8_t resolvedIp_[4]{};
+    uint32_t resolvedAtMs_ = 0;
+    uint32_t dnsFailAtMs_ = 0;
+    bool hasResolvedIp_ = false;
+    bool hasDnsFail_ = false;
 };
 
 } // namespace garadget

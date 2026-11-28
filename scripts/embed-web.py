@@ -19,6 +19,16 @@ def minify_html_light(text: str) -> str:
     return "\n".join(lines)
 
 
+def write_if_changed(path: str, content: str) -> bool:
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            if f.read() == content:
+                return False
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    return True
+
+
 def format_c_array(name: str, data: bytes) -> str:
     chunks = []
     for i in range(0, len(data), 16):
@@ -40,12 +50,15 @@ def generate_lan_ui():
     gz = gzip.compress(raw, compresslevel=9, mtime=0)
 
     out_path = os.path.join(OUT_DIR, "web_ui_gz.h")
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write("#pragma once\n#include <cstddef>\n\nnamespace garadget {\n\n")
-        f.write(f"// Generated from web/index.html ({len(raw)} bytes raw -> {len(gz)} bytes gzip)\n")
-        f.write(format_c_array("kWebUiIndexGz", gz))
-        f.write("\n} // namespace garadget\n")
-    print(f"Generated {os.path.relpath(out_path, ROOT)}: {len(raw)} -> {len(gz)} bytes gzip")
+    content = (
+        "#pragma once\n#include <cstddef>\n\nnamespace garadget {\n\n"
+        f"// Generated from web/index.html ({len(raw)} bytes raw -> {len(gz)} bytes gzip)\n"
+        + format_c_array("kWebUiIndexGz", gz)
+        + "\n} // namespace garadget\n"
+    )
+    changed = write_if_changed(out_path, content)
+    status = "" if changed else " (unchanged)"
+    print(f"Generated {os.path.relpath(out_path, ROOT)}: {len(raw)} -> {len(gz)} bytes gzip{status}")
 
 
 def generate_softap_ui():
@@ -68,17 +81,20 @@ def generate_softap_ui():
     rsa_bytes = "\n".join(rsa_parts).encode("utf-8") + b"\x00"
 
     out_path = os.path.join(OUT_DIR, "softap_ui.h")
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write("#pragma once\n#include <cstddef>\n\nnamespace garadget {\n\n")
-        f.write(f"// Generated from web/softap/index.html ({len(html_bytes) - 1} bytes)\n")
-        f.write(format_c_array("kSoftApIndexHtml", html_bytes))
-        f.write("\n")
-        f.write(f"// Generated from web/softap/rsa-utils/*.js ({len(rsa_bytes) - 1} bytes)\n")
-        f.write(format_c_array("kSoftApRsaJs", rsa_bytes))
-        f.write("\n} // namespace garadget\n")
+    content = (
+        "#pragma once\n#include <cstddef>\n\nnamespace garadget {\n\n"
+        f"// Generated from web/softap/index.html ({len(html_bytes) - 1} bytes)\n"
+        + format_c_array("kSoftApIndexHtml", html_bytes)
+        + "\n"
+        + f"// Generated from web/softap/rsa-utils/*.js ({len(rsa_bytes) - 1} bytes)\n"
+        + format_c_array("kSoftApRsaJs", rsa_bytes)
+        + "\n} // namespace garadget\n"
+    )
+    changed = write_if_changed(out_path, content)
+    status = "" if changed else " (unchanged)"
     print(
         f"Generated {os.path.relpath(out_path, ROOT)}: "
-        f"html={len(html_bytes) - 1}B, rsa.js={len(rsa_bytes) - 1}B"
+        f"html={len(html_bytes) - 1}B, rsa.js={len(rsa_bytes) - 1}B{status}"
     )
 
 

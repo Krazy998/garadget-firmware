@@ -41,13 +41,16 @@ uint8_t DoorController::computeAmbientBrightness(uint16_t rawBase) {
 }
 
 void DoorController::init(uint32_t nowMs) {
+    uint64_t now64 = clock_.reset(nowMs);
+    uint32_t monoMs = static_cast<uint32_t>(now64);
     relayActive_ = false;
     clicksRemaining_ = 0;
     openPendingTimer_.stop();
     hw_.setRelay(false);
-    lastEventMs_ = nowMs;
-    evaluateSensor(nowMs, true);
-    scanTimer_.start(nowMs, cfg_.readTimeMs);
+    lastEventMs_ = monoMs;
+    lastEventMs64_ = now64;
+    evaluateSensor(monoMs, true);
+    scanTimer_.start(monoMs, cfg_.readTimeMs);
 }
 
 void DoorController::forceRelayOff() {
@@ -59,49 +62,53 @@ void DoorController::forceRelayOff() {
 }
 
 SensorReading DoorController::forceScan(uint32_t nowMs) {
-    evaluateSensor(nowMs, false);
-    scanTimer_.start(nowMs, cfg_.readTimeMs);
+    uint64_t now64 = clock_.update(nowMs);
+    uint32_t monoMs = static_cast<uint32_t>(now64);
+    evaluateSensor(monoMs, false);
+    scanTimer_.start(monoMs, cfg_.readTimeMs);
     return lastReading_;
 }
 
 void DoorController::tick(uint32_t nowMs) {
+    uint64_t now64 = clock_.update(nowMs);
+    uint32_t monoMs = static_cast<uint32_t>(now64);
     // 1. Handle relay pulse sequencer first (highest priority for hardware safety)
-    if (relayActive_ && relayOnTimer_.expired(nowMs)) {
+    if (relayActive_ && relayOnTimer_.expired(monoMs)) {
         hw_.setRelay(false);
         relayActive_ = false;
         if (clicksRemaining_ > 0) {
             clicksRemaining_--;
         }
         if (clicksRemaining_ > 0) {
-            relayPauseTimer_.start(nowMs, cfg_.relayPauseMs);
+            relayPauseTimer_.start(monoMs, cfg_.relayPauseMs);
         } else if (openPendingTimer_.isRunning() && cfg_.readTimeMs > 500u) {
             // Accelerate sensor scan after Open from Closed so motion is detected promptly
-            scanTimer_.start(nowMs, 500u);
+            scanTimer_.start(monoMs, 500u);
         }
-    } else if (!relayActive_ && clicksRemaining_ > 0 && relayPauseTimer_.expired(nowMs)) {
+    } else if (!relayActive_ && clicksRemaining_ > 0 && relayPauseTimer_.expired(monoMs)) {
         hw_.setRelay(true);
         relayActive_ = true;
-        relayOnTimer_.start(nowMs, cfg_.relayTimeMs);
+        relayOnTimer_.start(monoMs, cfg_.relayTimeMs);
     }
 
     // Expire post-open deduplication window once elapsed
-    openPendingTimer_.expired(nowMs);
+    openPendingTimer_.expired(monoMs);
 
     // 2. Periodic sensor scan
-    if (!scanTimer_.isRunning() || scanTimer_.expired(nowMs)) {
-        evaluateSensor(nowMs, false);
-        scanTimer_.start(nowMs, cfg_.readTimeMs);
+    if (!scanTimer_.isRunning() || scanTimer_.expired(monoMs)) {
+        evaluateSensor(monoMs, false);
+        scanTimer_.start(monoMs, cfg_.readTimeMs);
     }
 
     // 3. Motion completion timer
-    if (motionTimer_.expired(nowMs)) {
+    if (motionTimer_.expired(monoMs)) {
         if (status_ == DoorStatus::Opening) {
-            transitionTo(DoorStatus::Open, nowMs);
+            transitionTo(DoorStatus::Open, monoMs);
         } else if (status_ == DoorStatus::Closing) {
             // Re-scan once before declaring Stopped
-            evaluateSensor(nowMs, false);
+            evaluateSensor(monoMs, false);
             if (status_ != DoorStatus::Closed) {
-                transitionTo(DoorStatus::Stopped, nowMs);
+                transitionTo(DoorStatus::Stopped, monoMs);
             }
         }
     }
@@ -115,6 +122,7 @@ void DoorController::evaluateSensor(uint32_t nowMs, bool isInitial) {
     if (isInitial) {
         status_ = isClosed ? DoorStatus::Closed : DoorStatus::Open;
         lastEventMs_ = nowMs;
+        lastEventMs64_ = clock_.peek(nowMs);
         return;
     }
 
@@ -139,6 +147,7 @@ void DoorController::transitionTo(DoorStatus next, uint32_t nowMs) {
     if (prev == next) return;
     status_ = next;
     lastEventMs_ = nowMs;
+    lastEventMs64_ = clock_.update(nowMs);
     openPendingTimer_.stop();
 
     switch (next) {
@@ -161,6 +170,8 @@ void DoorController::transitionTo(DoorStatus next, uint32_t nowMs) {
 }
 
 bool DoorController::executeCommand(DoorCommand cmd, uint32_t nowMs) {
+    uint64_t now64 = clock_.update(nowMs);
+    uint32_t monoMs = static_cast<uint32_t>(now64);
     if (cmd == DoorCommand::None) return false;
 
     // Resolve Toggle into concrete Open / Close / Stop
@@ -201,7 +212,9 @@ bool DoorController::executeCommand(DoorCommand cmd, uint32_t nowMs) {
                     uint32_t cooldownMs = static_cast<uint32_t>(cfg_.readTimeMs) * 3u;
                     if (cooldownMs < 3000u) cooldownMs = 3000u;
                     if (cooldownMs > cfg_.motionTimeMs) cooldownMs = cfg_.motionTimeMs;
-                    openPendingTimer_.start(nowMs, cooldownMs);
+                    uint32_t minRelayWindowMs = static_cast<uint32_t>(cfg_.relayTimeMs) + 600u;
+                    if (cooldownMs < minRelayWindowMs) cooldownMs = minRelayWindowMs;
+                    openPendingTimer_.start(monoMs, cooldownMs);
                     // Trigger opener; wait for sensor to confirm door actually moves off reflector
                     clicks = 1;
                     break;
@@ -264,9 +277,9 @@ bool DoorController::executeCommand(DoorCommand cmd, uint32_t nowMs) {
             return false;
     }
 
-    startRelayClicks(clicks, nowMs);
+    startRelayClicks(clicks, monoMs);
     if (nextStatus != DoorStatus::Unknown) {
-        transitionTo(nextStatus, nowMs);
+        transitionTo(nextStatus, monoMs);
     }
     return true;
 }

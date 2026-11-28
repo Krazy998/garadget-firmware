@@ -7,17 +7,39 @@ namespace garadget {
 
 bool Timezone::parseOffsetHours(const char* str, int16_t& outMinutes) {
     if (!str || str[0] == '\0') return false;
-    char* endPtr = nullptr;
-    double hours = std::strtod(str, &endPtr);
-    if (endPtr == str) return false;
+    size_t pos = 0;
+    if (str[pos] == '+' || str[pos] == '-') {
+        pos++;
+    }
+    if (str[pos] == '0' && (str[pos + 1] == 'x' || str[pos + 1] == 'X')) {
+        return false;
+    }
+    bool hasDigit = false;
+    bool hasDot = false;
+    while (str[pos] != '\0') {
+        char c = str[pos];
+        if (c >= '0' && c <= '9') {
+            hasDigit = true;
+            pos++;
+        } else if (c == '.' && !hasDot) {
+            hasDot = true;
+            pos++;
+        } else {
+            break;
+        }
+    }
+    if (!hasDigit) return false;
     // Allow optional single trailing disambiguation letter (e.g., "-7.00A")
-    if (*endPtr != '\0') {
-        char trailing = *endPtr;
+    if (str[pos] != '\0') {
+        char trailing = str[pos];
         bool isLetter = (trailing >= 'A' && trailing <= 'Z') || (trailing >= 'a' && trailing <= 'z');
-        if (!isLetter || endPtr[1] != '\0') {
+        if (!isLetter || str[pos + 1] != '\0') {
             return false;
         }
     }
+    char* endPtr = nullptr;
+    double hours = std::strtod(str, &endPtr);
+    if (endPtr == str) return false;
     int32_t mins = static_cast<int32_t>(hours >= 0.0 ? (hours * 60.0 + 0.5) : (hours * 60.0 - 0.5));
     if (mins < -780 || mins > 840) {
         return false;

@@ -4,19 +4,45 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOOLCHAIN_DIR="${ROOT_DIR}/.toolchain"
 DEVICE_OS_VER="3.3.1"
+# Verify v3.3.1 peeled tag commit SHA online before pinning:
+#   git ls-remote --tags https://github.com/particle-iot/device-os.git v3.3.1 'v3.3.1^{}'
+# Set DEVICE_OS_COMMIT=<40-char-sha> to enforce an exact commit match on clone.
+DEVICE_OS_COMMIT="${DEVICE_OS_COMMIT:-}"
 DEVICE_OS_DIR="${TOOLCHAIN_DIR}/deviceOS/${DEVICE_OS_VER}"
 GCC_ARM_DIR="${TOOLCHAIN_DIR}/gcc-arm/10.2.1"
+GCC_ARCHIVE_TMP="${TOOLCHAIN_DIR}/gcc-arm-10.2.1.tar.bz2.tmp"
 OS_BIN_DIR="${TOOLCHAIN_DIR}/device-os-bins/${DEVICE_OS_VER}"
 
-mkdir -p "${TOOLCHAIN_DIR}" "${DEVICE_OS_DIR}" "${GCC_ARM_DIR}" "${OS_BIN_DIR}"
+cleanup() {
+  rm -rf "${DEVICE_OS_DIR}.tmp" "${GCC_ARM_DIR}.tmp" "${GCC_ARCHIVE_TMP}" "${OS_BIN_DIR}"/*.tmp
+}
+trap cleanup EXIT
+
+mkdir -p "$(dirname "${DEVICE_OS_DIR}")" "$(dirname "${GCC_ARM_DIR}")" "${OS_BIN_DIR}"
 
 # 1. Clone official Particle Device OS 3.3.1 source & build system (shallow + submodules)
-if [ ! -f "${DEVICE_OS_DIR}/modules/photon/user-part/makefile" ]; then
-  rm -rf "${DEVICE_OS_DIR}"
+if [ ! -f "${DEVICE_OS_DIR}/.cloned" ]; then
+  rm -rf "${DEVICE_OS_DIR}.tmp"
   echo "==> Cloning Particle Device OS v${DEVICE_OS_VER}..."
-  git clone --depth 1 --branch "v${DEVICE_OS_VER}" \
+  git -c http.sslVersion=tlsv1.2 clone --depth 1 --branch "v${DEVICE_OS_VER}" \
     --recurse-submodules --shallow-submodules \
-    https://github.com/particle-iot/device-os.git "${DEVICE_OS_DIR}"
+    https://github.com/particle-iot/device-os.git "${DEVICE_OS_DIR}.tmp"
+  if [ -n "${DEVICE_OS_COMMIT}" ]; then
+    ACTUAL_SHA="$(git -C "${DEVICE_OS_DIR}.tmp" rev-parse HEAD)"
+    if [ "${ACTUAL_SHA}" != "${DEVICE_OS_COMMIT}" ]; then
+      echo "Device OS commit mismatch: expected ${DEVICE_OS_COMMIT}, got ${ACTUAL_SHA}" >&2
+      exit 1
+    fi
+  else
+    ACTUAL_TAG="$(git -C "${DEVICE_OS_DIR}.tmp" describe --tags --exact-match HEAD 2>/dev/null || true)"
+    if [ "${ACTUAL_TAG}" != "v${DEVICE_OS_VER}" ]; then
+      echo "Device OS tag mismatch: expected v${DEVICE_OS_VER}, got ${ACTUAL_TAG:-<none>}" >&2
+      exit 1
+    fi
+  fi
+  touch "${DEVICE_OS_DIR}.tmp/.cloned"
+  rm -rf "${DEVICE_OS_DIR}"
+  mv "${DEVICE_OS_DIR}.tmp" "${DEVICE_OS_DIR}"
 fi
 
 # 2. Download official Device OS 3.3.1 pre-built P1 system parts + bootloader (for offline DFU flashing)
@@ -27,8 +53,10 @@ for ENTRY in \
   IFS='|' read -r URL_NAME OUT_NAME EXPECTED_SHA <<< "${ENTRY}"
   if [ ! -f "${OS_BIN_DIR}/${OUT_NAME}" ]; then
     echo "==> Downloading ${OUT_NAME}..."
-    curl -fL --retry 3 -o "${OS_BIN_DIR}/${OUT_NAME}" \
+    curl -fL --proto '=https' --tlsv1.2 --retry 3 -o "${OS_BIN_DIR}/${OUT_NAME}.tmp" \
       "https://github.com/particle-iot/device-os/releases/download/v${DEVICE_OS_VER}/${URL_NAME}"
+    echo "${EXPECTED_SHA}  ${OS_BIN_DIR}/${OUT_NAME}.tmp" | sha256sum -c - >/dev/null
+    mv -f "${OS_BIN_DIR}/${OUT_NAME}.tmp" "${OS_BIN_DIR}/${OUT_NAME}"
   fi
   echo "${EXPECTED_SHA}  ${OS_BIN_DIR}/${OUT_NAME}" | sha256sum -c - >/dev/null
 done
@@ -38,18 +66,25 @@ if [ ! -x "${GCC_ARM_DIR}/bin/arm-none-eabi-gcc" ]; then
   ARCH="$(uname -m)"
   if [ "${ARCH}" = "x86_64" ]; then
     GCC_URL="https://developer.arm.com/-/media/Files/downloads/gnu-rm/10-2020q4/gcc-arm-none-eabi-10-2020-q4-major-x86_64-linux.tar.bz2"
+    GCC_SHA256="21134caa478bbf5352e239fbc6e2da3038f8d2207e089efc96c3b55f1edcd618"
   elif [ "${ARCH}" = "aarch64" ]; then
     GCC_URL="https://developer.arm.com/-/media/Files/downloads/gnu-rm/10-2020q4/gcc-arm-none-eabi-10-2020-q4-major-aarch64-linux.tar.bz2"
+    GCC_SHA256="343d8c812934fe5a904c73583a91edd812b1ac20636eb52de04135bb0f5cf36a"
   else
     echo "Unsupported host architecture: ${ARCH}" >&2
     exit 1
   fi
   echo "==> Downloading GNU Arm Embedded Toolchain 10.2.1 (${ARCH})..."
-  GCC_ARCHIVE="${TOOLCHAIN_DIR}/gcc-arm-10.2.1.tar.bz2"
-  curl -fL --retry 3 -o "${GCC_ARCHIVE}" "${GCC_URL}"
+  curl -fL --proto '=https' --tlsv1.2 --retry 3 -o "${GCC_ARCHIVE_TMP}" "${GCC_URL}"
+  echo "${GCC_SHA256}  ${GCC_ARCHIVE_TMP}" | sha256sum -c - >/dev/null
   echo "==> Extracting GCC ARM 10.2.1..."
-  tar -xjf "${GCC_ARCHIVE}" -C "${GCC_ARM_DIR}" --strip-components=1
-  rm -f "${GCC_ARCHIVE}"
+  rm -rf "${GCC_ARM_DIR}.tmp"
+  mkdir -p "${GCC_ARM_DIR}.tmp"
+  tar -xjf "${GCC_ARCHIVE_TMP}" -C "${GCC_ARM_DIR}.tmp" --strip-components=1
+  "${GCC_ARM_DIR}.tmp/bin/arm-none-eabi-gcc" --version >/dev/null
+  rm -rf "${GCC_ARM_DIR}"
+  mv "${GCC_ARM_DIR}.tmp" "${GCC_ARM_DIR}"
+  rm -f "${GCC_ARCHIVE_TMP}"
 fi
 
 echo "==> Toolchain ready!"

@@ -35,7 +35,7 @@ void SerialCli::tick(uint32_t nowMs) {
     }
 }
 
-void SerialCli::handleLine(const char* line, uint32_t nowMs) {
+void SerialCli::handleLine(const char* line, uint32_t /*nowMs*/) {
     if (std::strcmp(line, "help") == 0) {
         Serial.println("Garadget Local CLI v" + String(kFirmwareVersion));
         Serial.println("Commands: status | config | set key=val[|k=v] | open | close | stop | toggle | scan | wifi-setup | clear-wifi | reboot | factory-reset");
@@ -45,7 +45,7 @@ void SerialCli::handleLine(const char* line, uint32_t nowMs) {
     if (std::strcmp(line, "status") == 0) {
         char ip[20], dur[16];
         wifi_.formatIp(ip, sizeof(ip));
-        formatDuration(door_.timeInStatusMs(nowMs), dur, sizeof(dur));
+        formatDuration(door_.timeInStatusMs(millis()), dur, sizeof(dur));
         const SensorReading& r = door_.lastReading();
         Serial.printlnf("door=%s time=%s refl=%u%% thresh=%u%% bright=%u%% raw=%u ip=%s rssi=%d mqtt=%s",
                         doorStatusToString(door_.status()), dur, r.reflectionPct,
@@ -61,7 +61,7 @@ void SerialCli::handleLine(const char* line, uint32_t nowMs) {
         wifi_.formatSsid(ssid, sizeof(ssid));
         wifi_.formatIp(ip, sizeof(ip));
         wifi_.formatMac(mac, sizeof(mac));
-        config_.toJson(buf, sizeof(buf), id, System.version().c_str(), ssid, ip, mac);
+        config_.toJson(buf, sizeof(buf), id, wifi_.systemVersion(), ssid, ip, mac);
         Serial.println(buf);
         return;
     }
@@ -81,7 +81,7 @@ void SerialCli::handleLine(const char* line, uint32_t nowMs) {
     }
 
     if (std::strcmp(line, "scan") == 0) {
-        SensorReading r = door_.forceScan(nowMs);
+        SensorReading r = door_.forceScan(millis());
         Serial.printlnf("scan: refl=%u%% bright=%u%% raw=%u", r.reflectionPct, r.brightnessPct, r.rawBase);
         return;
     }
@@ -96,7 +96,7 @@ void SerialCli::handleLine(const char* line, uint32_t nowMs) {
 
     DoorCommand cmd = parseDoorCommand(line);
     if (cmd != DoorCommand::None) {
-        bool ok = door_.executeCommand(cmd, nowMs);
+        bool ok = door_.executeCommand(cmd, millis());
         Serial.println(ok ? "OK" : "BUSY");
         return;
     }

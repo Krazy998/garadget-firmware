@@ -8,7 +8,7 @@ OS_BIN_DIR    := $(TOOLCHAIN_DIR)/device-os-bins/$(DEVICE_OS_VER)
 TARGET_DIR    := $(ROOT_DIR)/target
 PLATFORM      := p1
 
-.PHONY: all firmware web test clean toolchain flash flash-os ota size help
+.PHONY: all firmware web test clean toolchain flash flash-os ota help
 
 all: web firmware
 
@@ -18,7 +18,7 @@ help:
 	@echo "  make web                - Embed & gzip web UI and SoftAP portal into src/generated/"
 	@echo "  make firmware           - Compile P1 firmware locally -> target/garadget.bin"
 	@echo "  make test               - Build and run native C++17 host unit tests"
-	@echo "  make ota HOST=<ip>      - Upload & flash target/garadget.bin over LAN HTTP OTA (optional PASS=<pw>)"
+	@echo "  make ota HOST=<ip> PASS=<pw> - Upload & flash target/garadget.bin over LAN HTTP OTA"
 	@echo "  make flash              - Flash target/garadget.bin to P1 via USB DFU"
 	@echo "  make flash-os           - Upgrade P1 bootloader + Device OS $(DEVICE_OS_VER) via USB DFU"
 	@echo "  make clean              - Remove build outputs"
@@ -31,7 +31,7 @@ web:
 
 # Particle Device OS Makefiles cannot handle spaces in directory paths.
 # If ROOT_DIR contains spaces, stage the build tree cleanly in /tmp (tmpfs) and copy artifacts back.
-STAGE_DIR     := /tmp/garadget-p1-stage
+STAGE_DIR     := /tmp/garadget-p1-stage-$(shell id -u)-$(shell printf '%s' '$(ROOT_DIR)' | sha256sum | cut -c1-12)
 
 firmware: web
 	@test -d "$(DEVICE_OS_DIR)" || (echo "Toolchain missing. Run 'make toolchain' first." && exit 1)
@@ -40,7 +40,7 @@ firmware: web
 	@set -e; \
 	if echo "$(ROOT_DIR)" | grep -q ' '; then \
 	  echo "==> Workspace path contains spaces; staging build in $(STAGE_DIR)..."; \
-	  mkdir -p "$(STAGE_DIR)/app" "$(STAGE_DIR)/target"; \
+	  install -d -m 700 "$(STAGE_DIR)" "$(STAGE_DIR)/app" "$(STAGE_DIR)/target"; \
 	  if [ ! -f "$(STAGE_DIR)/deviceOS/.staged" ]; then \
 	    rm -rf "$(STAGE_DIR)/deviceOS"; \
 	    mkdir -p "$(STAGE_DIR)/deviceOS"; \
@@ -91,14 +91,18 @@ test:
 	./tests/build/run_tests
 
 # Upload & flash firmware wirelessly over local LAN HTTP OTA
+ifeq ($(filter ota,$(MAKECMDGOALS)),ota)
+  ifeq ($(and $(strip $(HOST)),$(strip $(PASS))),)
+    $(error Usage: make ota HOST=<garadget-ip> PASS=<admin-password>)
+  endif
+  export GARADGET_OTA_PASS := $(PASS)
+endif
+
 ota: firmware
-	@test -n "$(HOST)" || (echo "Usage: make ota HOST=<garadget-ip> [PASS=<admin-password>]" && exit 1)
+	@test -n "$(HOST)" -a -n "$$GARADGET_OTA_PASS" || (echo "Usage: make ota HOST=<garadget-ip> PASS=<admin-password>" && exit 1)
 	@echo "==> Uploading target/garadget.bin to http://$(HOST)/api/ota ..."
-	@if [ -n "$(PASS)" ]; then \
-	  curl -fS --progress-bar -X POST -H "Content-Type: application/octet-stream" -H "X-Auth-Token: $(PASS)" --data-binary "@$(TARGET_DIR)/garadget.bin" "http://$(HOST)/api/ota"; \
-	else \
-	  curl -fS --progress-bar -X POST -H "Content-Type: application/octet-stream" --data-binary "@$(TARGET_DIR)/garadget.bin" "http://$(HOST)/api/ota"; \
-	fi
+	@python3 -c 'import os; p=os.environ["GARADGET_OTA_PASS"].replace("\\","\\\\").replace("\"","\\\""); print("header = \"X-Auth-Token: " + p + "\"")' | \
+	  curl -fS --progress-bar -X POST -H "Content-Type: application/octet-stream" -K - --data-binary "@$(TARGET_DIR)/garadget.bin" "http://$(HOST)/api/ota"
 	@echo ""
 
 # Flash user application to P1 in DFU mode (blinking yellow LED)
@@ -110,8 +114,9 @@ flash-os:
 	@test -f "$(OS_BIN_DIR)/p1-system-part1@$(DEVICE_OS_VER).bin" || (echo "Run 'make toolchain' first." && exit 1)
 	dfu-util -d 2b04:d008 -a 0 -s 0x08020000 -D "$(OS_BIN_DIR)/p1-system-part1@$(DEVICE_OS_VER).bin"
 	dfu-util -d 2b04:d008 -a 0 -s 0x08060000:leave -D "$(OS_BIN_DIR)/p1-system-part2@$(DEVICE_OS_VER).bin"
+	@echo "Note: Flashing system-part2 exits DFU mode. Put the P1 back into DFU mode (blinking yellow) before running 'make flash'."
 	@echo "Note: If upgrading from Device OS < 2.x, also flash bootloader in Listening Mode (blinking blue):"
 	@echo "  particle flash --serial $(OS_BIN_DIR)/p1-bootloader@$(DEVICE_OS_VER)+lto.bin"
 
 clean:
-	rm -rf "$(TARGET_DIR)" tests/build
+	rm -rf "$(TARGET_DIR)" "$(DEVICE_OS_DIR)/build/target" "$(STAGE_DIR)" tests/build

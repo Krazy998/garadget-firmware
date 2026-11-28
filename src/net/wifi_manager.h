@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -30,6 +31,9 @@ public:
     void formatMac(char* out, size_t outCap) const;
     void formatSsid(char* out, size_t outCap) const;
     void formatDeviceId(char* out, size_t outCap) const;
+    void cacheSystemInfo();
+    const char* deviceId() const { return deviceId_; }
+    const char* systemVersion() const { return systemVersion_; }
 
 private:
     static constexpr uint32_t kSetupIdleTimeoutMs = 10UL * 60UL * 1000UL; // 10 minutes
@@ -40,8 +44,10 @@ private:
     bool connecting_ = false;
     bool wasReady_ = false;
     bool wasListening_ = false;
-    volatile bool exitSetupRequested_ = false;
-    volatile bool setupActivityTouched_ = false;
+    std::atomic<bool> exitSetupRequested_{false};
+    std::atomic<bool> setupActivityTouched_{false};
+    char deviceId_[32]{};
+    char systemVersion_[16]{};
 };
 
 } // namespace garadget

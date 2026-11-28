@@ -57,4 +57,49 @@ private:
     bool running_ = false;
 };
 
+// Extends 32-bit millis() into a 64-bit monotonic millisecond clock across 49.7-day wraparounds.
+// Ignores minor backward jitter so slightly older timestamps never trigger a false +49.7-day jump.
+class MonotonicMillis {
+public:
+    uint64_t reset(uint32_t now32) {
+        high_ = 0;
+        last32_ = now32;
+        initialized_ = true;
+        return now32;
+    }
+
+    uint64_t update(uint32_t now32) {
+        if (!initialized_) {
+            initialized_ = true;
+            last32_ = now32;
+            return now32;
+        }
+        uint32_t delta = static_cast<uint32_t>(now32 - last32_);
+        if (delta < 0x80000000u) {
+            if (now32 < last32_) {
+                high_ += (1ULL << 32);
+            }
+            last32_ = now32;
+        }
+        return high_ | last32_;
+    }
+
+    uint64_t peek(uint32_t now32) const {
+        if (!initialized_) {
+            return now32;
+        }
+        uint32_t delta = static_cast<uint32_t>(now32 - last32_);
+        if (delta < 0x80000000u) {
+            uint64_t h = high_ + ((now32 < last32_) ? (1ULL << 32) : 0ULL);
+            return h | now32;
+        }
+        return high_ | last32_;
+    }
+
+private:
+    uint64_t high_ = 0;
+    uint32_t last32_ = 0;
+    bool initialized_ = false;
+};
+
 } // namespace garadget

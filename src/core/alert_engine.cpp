@@ -10,22 +10,26 @@ namespace garadget {
 AlertEngine::AlertEngine(const DeviceConfig& cfg) : cfg_(cfg) {}
 
 void AlertEngine::onInit(DoorStatus initialStatus, uint32_t nowMs) {
+    uint64_t now64 = clock_.reset(nowMs);
+    uint32_t monoMs = static_cast<uint32_t>(now64);
     if (cfg_.alertEvents & kAlertInit) {
-        fire("state", doorStatusToString(DoorStatus::Init), nowMs);
+        fire("state", doorStatusToString(DoorStatus::Init), now64);
     }
     if (initialStatus != DoorStatus::Closed && initialStatus != DoorStatus::Unknown) {
-        openedAtMs_ = nowMs;
+        openedAtMs64_ = now64;
         activeTimeoutSec_ = cfg_.alertOpenTimeout;
         if (cfg_.alertOpenTimeout > 0) {
-            openTimeoutTimer_.start(nowMs, static_cast<uint32_t>(cfg_.alertOpenTimeout) * 1000u);
+            openTimeoutTimer_.start(monoMs, static_cast<uint32_t>(cfg_.alertOpenTimeout) * 1000u);
         }
     }
 }
 
 void AlertEngine::onStatusChange(DoorStatus newStatus, uint32_t nowMs) {
+    uint64_t now64 = clock_.update(nowMs);
+    uint32_t monoMs = static_cast<uint32_t>(now64);
     uint16_t bit = statusToAlertBit(newStatus);
     if (bit != 0 && (cfg_.alertEvents & bit)) {
-        fire("state", doorStatusToString(newStatus), nowMs);
+        fire("state", doorStatusToString(newStatus), now64);
     }
 
     switch (newStatus) {
@@ -34,9 +38,9 @@ void AlertEngine::onStatusChange(DoorStatus newStatus, uint32_t nowMs) {
         case DoorStatus::Open:
         case DoorStatus::Stopped:
             if (cfg_.alertOpenTimeout > 0 && !openTimeoutTimer_.isRunning() && !timeoutFired_) {
-                openedAtMs_ = nowMs;
+                openedAtMs64_ = now64;
                 activeTimeoutSec_ = cfg_.alertOpenTimeout;
-                openTimeoutTimer_.start(nowMs, static_cast<uint32_t>(cfg_.alertOpenTimeout) * 1000u);
+                openTimeoutTimer_.start(monoMs, static_cast<uint32_t>(cfg_.alertOpenTimeout) * 1000u);
             }
             break;
 
@@ -53,8 +57,9 @@ void AlertEngine::onStatusChange(DoorStatus newStatus, uint32_t nowMs) {
 }
 
 void AlertEngine::onConfigUpdated(uint32_t nowMs) {
+    uint64_t now64 = clock_.update(nowMs);
     if (cfg_.alertEvents & kAlertConfig) {
-        fire("config", "updated", nowMs);
+        fire("config", "updated", now64);
     }
 }
 
@@ -71,6 +76,8 @@ bool AlertEngine::isNightMinute(uint16_t minuteOfDay) const {
 }
 
 void AlertEngine::tick(DoorStatus currentStatus, uint32_t nowMs, bool timeValid, uint16_t localMinuteOfDay) {
+    uint64_t now64 = clock_.update(nowMs);
+    uint32_t monoMs = static_cast<uint32_t>(now64);
     if (currentStatus == DoorStatus::Closed || currentStatus == DoorStatus::Unknown) {
         return;
     }
@@ -81,20 +88,27 @@ void AlertEngine::tick(DoorStatus currentStatus, uint32_t nowMs, bool timeValid,
         activeTimeoutSec_ = 0;
     } else if (!timeoutFired_ && (!openTimeoutTimer_.isRunning() || activeTimeoutSec_ != cfg_.alertOpenTimeout)) {
         if (!openTimeoutTimer_.isRunning()) {
-            openedAtMs_ = nowMs;
+            openedAtMs64_ = now64;
         }
         activeTimeoutSec_ = cfg_.alertOpenTimeout;
-        uint32_t targetMs = static_cast<uint32_t>(cfg_.alertOpenTimeout) * 1000u;
-        uint32_t elapsedMs = static_cast<uint32_t>(nowMs - openedAtMs_);
-        uint32_t remMs = (elapsedMs >= targetMs) ? 0u : (targetMs - elapsedMs);
-        openTimeoutTimer_.start(nowMs, remMs);
+        uint64_t targetMs = static_cast<uint64_t>(cfg_.alertOpenTimeout) * 1000ULL;
+        uint64_t elapsedMs = now64 - openedAtMs64_;
+        if (elapsedMs >= targetMs) {
+            openTimeoutTimer_.stop();
+            char dur[16];
+            formatDuration(elapsedMs, dur, sizeof(dur));
+            timeoutFired_ = true;
+            fire("timeout", dur, now64);
+        } else {
+            openTimeoutTimer_.start(monoMs, static_cast<uint32_t>(targetMs - elapsedMs));
+        }
     }
 
-    if (!timeoutFired_ && openTimeoutTimer_.expired(nowMs)) {
+    if (!timeoutFired_ && openTimeoutTimer_.expired(monoMs)) {
         char dur[16];
-        formatDuration(static_cast<uint32_t>(nowMs - openedAtMs_), dur, sizeof(dur));
+        formatDuration(now64 - openedAtMs64_, dur, sizeof(dur));
         timeoutFired_ = true;
-        fire("timeout", dur, nowMs);
+        fire("timeout", dur, now64);
     }
 
     if (timeValid) {
@@ -105,7 +119,7 @@ void AlertEngine::tick(DoorStatus currentStatus, uint32_t nowMs, bool timeValid,
                               static_cast<unsigned>(cfg_.alertNightStart),
                               static_cast<unsigned>(cfg_.alertNightEnd));
                 nightFired_ = true;
-                fire("night", range, nowMs);
+                fire("night", range, now64);
             }
         } else {
             // Reset latch outside the night window so multi-day open doors alert once per night
@@ -114,13 +128,13 @@ void AlertEngine::tick(DoorStatus currentStatus, uint32_t nowMs, bool timeValid,
     }
 }
 
-void AlertEngine::fire(const char* type, const char* data, uint32_t nowMs) {
+void AlertEngine::fire(const char* type, const char* data, uint64_t now64) {
     AlertRecord& rec = history_[historyHead_];
     std::strncpy(rec.type, type ? type : "", sizeof(rec.type) - 1);
     rec.type[sizeof(rec.type) - 1] = '\0';
     std::strncpy(rec.data, data ? data : "", sizeof(rec.data) - 1);
     rec.data[sizeof(rec.data) - 1] = '\0';
-    rec.uptimeSec = nowMs / 1000u;
+    rec.uptimeSec = static_cast<uint32_t>(now64 / 1000ULL);
 
     historyHead_ = (historyHead_ + 1) % kHistorySize;
     if (historyCount_ < kHistorySize) {

@@ -1,5 +1,5 @@
 /**
- * Garadget Local Firmware v3.3.0
+ * Garadget Local Firmware v3.4.0
  * Target: Particle P1 (STM32F205 + BCM43362) running Particle Device OS 3.3.1
  *
  * Completely local, cloud-free rewrite:
@@ -39,6 +39,8 @@ SerialLogHandler gLogHandler(LOG_LEVEL_WARN, {{"app", LOG_LEVEL_INFO}});
 
 // Hardware/Application watchdog: automatically resets P1 if loop() ever stalls > 60s
 static void onWatchdogTimeout() {
+    digitalWrite(garadget::kPinRelay, LOW);
+    digitalWrite(garadget::kPinLaser, LOW);
     System.reset();
 }
 ApplicationWatchdog gWatchdog(60000, onWatchdogTimeout);
@@ -58,10 +60,18 @@ garadget::SerialCli gCli(gConfig, gStorage, gDoor, gWifi, gMqtt);
 
 bool gPendingReboot = false;
 garadget::Timer gRebootTimer;
+garadget::Timer gRebootForceTimer;
+garadget::MonotonicMillis gUptimeClock;
 uint8_t gLastIpMode = 0;
 uint8_t gLastIpCfg[16]{};
 uint32_t gLastMqttHash = 0;
 bool gLastWifiListening = false;
+
+void scheduleReboot(uint32_t now, uint32_t delayMs) {
+    gPendingReboot = true;
+    gRebootTimer.start(now, delayMs);
+    gRebootForceTimer.start(now, 12000u);
+}
 
 uint32_t hashMqttCfg(const garadget::DeviceConfig& c) {
     uint32_t h = 2166136261u;
@@ -146,8 +156,7 @@ void onConfigSaved(void*) {
         snapshotIpCfg(gConfig.data());
         gWifi.applyIpConfig(gConfig.data());
         // Cleanly reboot after HTTP response flushes so new Static IP / DHCP lease takes effect
-        gPendingReboot = true;
-        gRebootTimer.start(now, 500);
+        scheduleReboot(now, 500);
     }
 }
 
@@ -174,15 +183,13 @@ void onSystemAction(const char* action, void*) {
         gWifi.enterSetupMode();
     } else if (std::strcmp(action, "reboot") == 0) {
         Log.info("System: reboot requested");
-        gPendingReboot = true;
-        gRebootTimer.start(now, 400);
+        scheduleReboot(now, 400);
     } else if (std::strcmp(action, "factory-reset") == 0) {
         Log.warn("System: factory reset requested");
         gConfig.resetDefaults();
         gConfig.save(gStorage);
         gWifi.clearCredentials();
-        gPendingReboot = true;
-        gRebootTimer.start(now, 500);
+        scheduleReboot(now, 500);
     }
 }
 
@@ -200,10 +207,12 @@ void checkModeButton() {
 
 void setup() {
     uint32_t now = millis();
+    gUptimeClock.update(now);
 
     gCli.init();
+    gWifi.cacheSystemInfo();
     Log.info("Garadget Local v%s booting (Device OS %s)",
-             garadget::kFirmwareVersion, System.version().c_str());
+             garadget::kFirmwareVersion, gWifi.systemVersion());
 
     if (!gConfig.load(gStorage)) {
         Log.warn("Config: EEPROM empty or CRC mismatch, initialized defaults");
@@ -239,10 +248,14 @@ void setup() {
 
 void loop() {
     uint32_t now = millis();
+    gUptimeClock.update(now);
     ApplicationWatchdog::checkin();
 
-    if (gPendingReboot && gRebootTimer.expired(now)) {
-        System.reset();
+    if (gPendingReboot && (!gRebootTimer.isRunning() || gRebootTimer.expired(now))) {
+        if (!gDoor.isClickSequenceBusy() || gRebootForceTimer.expired(now)) {
+            gDoor.forceRelayOff();
+            System.reset();
+        }
     }
 
     checkModeButton();
@@ -251,11 +264,14 @@ void loop() {
     gDoor.tick(now);
 
     // 2. Alerts evaluation (uses local SNTP-synced RTC if valid)
+    now = millis();
+    gUptimeClock.update(now);
     bool timeValid = Time.isValid();
     uint16_t localMin = timeValid ? static_cast<uint16_t>(Time.hour() * 60 + Time.minute()) : 0;
     gAlerts.tick(gDoor.status(), now, timeValid, localMin);
 
     // 3. Local network services (never Particle Cloud; defer blocking ticks while a relay sequence is active)
+    now = millis();
     garadget::tickSoftApPortal(now);
     gWifi.tick(now, gConfig.hasAdminPassword());
     bool listeningNow = gWifi.isListening();
@@ -270,15 +286,21 @@ void loop() {
         applyLedSettings();
     }
     if (!gDoor.isClickSequenceBusy()) {
-        gSntp.tick(now, gWifi.isReady());
+        now = millis();
+        uint64_t uptimeMs = gUptimeClock.update(now);
+        gSntp.tick(now, gWifi.isReady(), uptimeMs);
     }
     if (!gDoor.isClickSequenceBusy()) {
+        now = millis();
         gMqtt.tick(now);
     }
     if (!gDoor.isClickSequenceBusy()) {
-        gWeb.tick(now);
+        now = millis();
+        uint64_t uptimeMs = gUptimeClock.update(now);
+        gWeb.tick(now, uptimeMs);
     }
 
     // 4. USB Serial CLI
+    now = millis();
     gCli.tick(now);
 }

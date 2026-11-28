@@ -29,7 +29,7 @@ public:
     }
 
     void init();
-    void tick(uint32_t nowMs);
+    void tick(uint32_t nowMs, uint64_t uptimeMs);
 
 private:
     ConfigManager& config_;

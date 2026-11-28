@@ -46,14 +46,15 @@ public:
     const AlertRecord& historyItem(size_t indexFromNewest) const;
 
 private:
-    void fire(const char* type, const char* data, uint32_t nowMs);
+    void fire(const char* type, const char* data, uint64_t now64);
 
     const DeviceConfig& cfg_;
     AlertCallback cb_ = nullptr;
     void* ctx_ = nullptr;
 
+    MonotonicMillis clock_;
     Timer openTimeoutTimer_;
-    uint32_t openedAtMs_ = 0;
+    uint64_t openedAtMs64_ = 0;
     uint16_t activeTimeoutSec_ = 0;
     bool timeoutFired_ = false;
     bool nightFired_ = false;

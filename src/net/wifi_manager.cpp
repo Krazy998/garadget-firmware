@@ -28,7 +28,17 @@ void WifiManager::applyIpConfig(const DeviceConfig& cfg) {
     }
 }
 
+void WifiManager::cacheSystemInfo() {
+    String id = System.deviceID();
+    std::snprintf(deviceId_, sizeof(deviceId_), "%s", id.c_str());
+    String ver = System.version();
+    std::snprintf(systemVersion_, sizeof(systemVersion_), "%s", ver.c_str());
+}
+
 void WifiManager::init(uint32_t nowMs, const DeviceConfig& cfg) {
+    if (deviceId_[0] == '\0' || systemVersion_[0] == '\0') {
+        cacheSystemInfo();
+    }
     WiFi.selectAntenna(GARADGET_ANT_MODE);
     WiFi.on();
     applyIpConfig(cfg);
@@ -52,34 +62,29 @@ void WifiManager::tick(uint32_t nowMs, bool hasAdminPassword) {
         wasReady_ = false;
         if (!wasListening_) {
             wasListening_ = true;
-            exitSetupRequested_ = false;
-            setupActivityTouched_ = false;
             exitSetupTimer_.stop();
             setupTimeoutTimer_.start(nowMs, kSetupIdleTimeoutMs);
-        } else {
-            if (setupActivityTouched_) {
-                setupActivityTouched_ = false;
+        }
+        if (setupActivityTouched_.exchange(false, std::memory_order_acq_rel)) {
+            setupTimeoutTimer_.start(nowMs, kSetupIdleTimeoutMs);
+        }
+        if (exitSetupRequested_.exchange(false, std::memory_order_acq_rel)) {
+            exitSetupTimer_.start(nowMs, 350u);
+        }
+        if (exitSetupTimer_.expired(nowMs)) {
+            if (hasAdminPassword && WiFi.hasCredentials()) {
+                Log.info("WiFi: exiting SoftAP setup mode");
+                wasListening_ = false;
+                setupTimeoutTimer_.stop();
+                WiFi.listen(false);
+            }
+        } else if (setupTimeoutTimer_.expired(nowMs)) {
+            if (WiFi.hasCredentials() && hasAdminPassword) {
+                Log.info("WiFi: SoftAP idle timeout reached, returning to saved Wi-Fi");
+                WiFi.listen(false);
+                wasListening_ = false;
+            } else {
                 setupTimeoutTimer_.start(nowMs, kSetupIdleTimeoutMs);
-            }
-            if (exitSetupRequested_) {
-                exitSetupRequested_ = false;
-                exitSetupTimer_.start(nowMs, 350u);
-            }
-            if (exitSetupTimer_.expired(nowMs)) {
-                if (hasAdminPassword && WiFi.hasCredentials()) {
-                    Log.info("WiFi: exiting SoftAP setup mode");
-                    wasListening_ = false;
-                    setupTimeoutTimer_.stop();
-                    WiFi.listen(false);
-                }
-            } else if (setupTimeoutTimer_.expired(nowMs)) {
-                if (WiFi.hasCredentials() && hasAdminPassword) {
-                    Log.info("WiFi: SoftAP idle timeout reached, returning to saved Wi-Fi");
-                    WiFi.listen(false);
-                    wasListening_ = false;
-                } else {
-                    setupTimeoutTimer_.start(nowMs, kSetupIdleTimeoutMs);
-                }
             }
         }
         return;
@@ -87,8 +92,8 @@ void WifiManager::tick(uint32_t nowMs, bool hasAdminPassword) {
 
     if (wasListening_) {
         wasListening_ = false;
-        exitSetupRequested_ = false;
-        setupActivityTouched_ = false;
+        exitSetupRequested_.store(false, std::memory_order_release);
+        setupActivityTouched_.store(false, std::memory_order_release);
         exitSetupTimer_.stop();
         setupTimeoutTimer_.stop();
     }
@@ -137,17 +142,17 @@ void WifiManager::enterSetupMode() {
     Log.info("WiFi: entering SoftAP setup mode (192.168.0.1)");
     connecting_ = false;
     wasListening_ = false;
-    exitSetupRequested_ = false;
-    setupActivityTouched_ = false;
+    exitSetupRequested_.store(false, std::memory_order_release);
+    setupActivityTouched_.store(false, std::memory_order_release);
     WiFi.listen(true);
 }
 
 void WifiManager::requestExitSetupMode() {
-    exitSetupRequested_ = true;
+    exitSetupRequested_.store(true, std::memory_order_release);
 }
 
 void WifiManager::touchSetupActivity() {
-    setupActivityTouched_ = true;
+    setupActivityTouched_.store(true, std::memory_order_release);
 }
 
 void WifiManager::clearCredentials() {
@@ -235,8 +240,7 @@ void WifiManager::formatSsid(char* out, size_t outCap) const {
 
 void WifiManager::formatDeviceId(char* out, size_t outCap) const {
     if (!out || outCap == 0) return;
-    String id = System.deviceID();
-    std::snprintf(out, outCap, "%s", id.c_str());
+    std::snprintf(out, outCap, "%s", deviceId_);
 }
 
 } // namespace garadget

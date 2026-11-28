@@ -30,6 +30,9 @@ public:
         if (totalLength < kMinBinarySize || totalLength > kMaxBinarySize) {
             return "invalid_size";
         }
+        if ((totalLength & 3u) != 0u) {
+            return "unaligned_size";
+        }
         auto rd32le = [](const uint8_t* p) -> uint32_t {
             return static_cast<uint32_t>(p[0]) |
                    (static_cast<uint32_t>(p[1]) << 8) |
