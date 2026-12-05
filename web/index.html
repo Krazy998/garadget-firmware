@@ -660,6 +660,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 let authToken=sessionStorage.getItem('g_auth')||'';
 let curCfg={},lastTls={},lastPerf=null,otaInfo=null,latestManifest=null,otaBusy=false;
 const OTA_FEED_BASE='https://krazy998.github.io/garadget-firmware/ota/';
+const RELEASE_URL_BASE='https://github.com/Krazy998/garadget-firmware/';
 const modes=['Laser','Switch NO','Switch NC'];
 const evNames=['Closed','Open','Closing','Opening','Stopped','Boot','Online','Offline','Config'];
 
@@ -1110,11 +1111,13 @@ function applyManifest(m){
     $('updStatusPill').textContent='Up to Date';$('updStatusPill').className='pill';
     $('updBanner').textContent='You are running the latest '+(m.channel||'stable')+' version (v'+cur+').';
   }
-  $('instUpdBtn').disabled=!m.bin_url;
+  const binOk=typeof m.bin_url==='string'&&m.bin_url.startsWith(OTA_FEED_BASE);
+  const relOk=typeof m.release_url==='string'&&m.release_url.startsWith(RELEASE_URL_BASE);
+  $('instUpdBtn').disabled=!binOk;
   $('instUpdBtn').textContent=newer?('Verify & Install v'+latest):'Reinstall v'+latest;
   $('clTitle').textContent='garadget-firmware '+(m.tag||('v'+latest));
   $('clDate').textContent='Published '+(m.published_human||m.published_at||'');
-  $('clLink').href=m.release_url||'https://github.com/Krazy998/garadget-firmware/releases';
+  $('clLink').href=relOk?m.release_url:(RELEASE_URL_BASE+'releases');
   $('clBody').innerHTML=renderMarkdownSafe(m.notes||'');
   $('chgLogBtn').style.display='inline-flex';
   if(newer){$('updChangelog').style.display='block';$('chgLogBtn').textContent='Hide Changelog';}
@@ -1158,7 +1161,9 @@ async function streamOtaBuffer(buf,isOnline){
   },2000);
 }
 async function installOnlineUpdate(){
-  if(!latestManifest||!latestManifest.bin_url)return;
+  if(!latestManifest||typeof latestManifest.bin_url!=='string'||!latestManifest.bin_url.startsWith(OTA_FEED_BASE)){
+    toast('Untrusted firmware download URL rejected',true);return;
+  }
   if(!confirm('Download, verify ECDSA P-256 signature, and install v'+latestManifest.version+'? Device will reboot.'))return;
   $('instUpdBtn').disabled=true;$('otaBtn').disabled=true;otaBusy=true;
   $('otaProgWrap').style.display='block';$('otaStage').textContent='Downloading signed firmware from GitHub...';

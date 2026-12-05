@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [4.0.1] - 2026-12-05
+
+### SECURITY & OTA HARDENING
+- **Prevent Stale Rollback After Aborted OTA**: Clear `has_backup` metadata in SPI2 (`0x0BE000`) immediately inside `ota_stage_begin()` before overwriting the shared SPI2 `0x000000` staging/backup slot, ensuring an interrupted upload can never leave the 1-click **Rollback** button pointing at partially written flash.
+- **Pin Online Manifest & Release URLs in Web UI**: Enforce strict origin prefixes on `bin_url` (`https://krazy998.github.io/garadget-firmware/ota/`) and `release_url` (`https://github.com/Krazy998/garadget-firmware/`) in the Software Updates UI before enabling downloads or setting external links.
+- **Eliminate `Host`-Header Open Redirect on Port 80**: When **Redirect HTTP → HTTPS** (`htpo`) is enabled, redirect strictly to the device's own LAN IP (`ns.ip`) and reject protocol-relative `//` paths instead of reflecting untrusted client `Host` headers.
+- **Relay-Busy OTA Guard & Boundary Hardening**: Reject `/api/ota/begin`, `/api/ota`, and `/api/ota/rollback` with `503 Service Unavailable` (`relay_busy`) while a door relay click sequence is active, fix monolithic `POST /api/ota` `kMaxOta` for 128-byte v2 signed headers, use overflow-safe remaining-size checks in `ota_stage_write()`, and add `*.pem`/`*.key`/`*.p12`/`*.pfx` rules to `.gitignore`.
+
+---
+
 ## [4.0.0] - 2026-12-05
 
 **Major Release — Complete Rewrite from Particle Device OS to Standalone FreeRTOS V11.3.3.**
@@ -182,6 +192,7 @@ Garadget Local Firmware v4.0.0 replaces legacy Particle Device OS 3.3.1 from the
 ### Fixed (vs. Legacy Garadget v1.26)
 - Eliminated `sprintf` buffer overflows, MQTT heap leaks on config reload, infinite blocking TCP socket reads, unsigned integer underflow in laser reflection math, and unverified EEPROM config loads (now CRC32-protected with 60s `ApplicationWatchdog` and boot-safe `PIN_RELAY` LOW).
 
+[4.0.1]: https://github.com/Krazy998/garadget-firmware/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/Krazy998/garadget-firmware/compare/v3.4.0...v4.0.0
 [3.4.0]: https://github.com/Krazy998/garadget-firmware/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/Krazy998/garadget-firmware/compare/v3.2.2...v3.3.0
