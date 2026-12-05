@@ -198,7 +198,7 @@ All `/api/*` endpoints require `X-Auth-Token: <admin-password>` and CSRF headers
 
 - **PR Validation (`.github/workflows/freertos-ci.yml`)**: Verifies embedded Web UI freshness, runs all host unit tests (`-Werror`), builds Stage-2 boot + FreeRTOS app, and enforces Flash (`<= 640 KB`) and MSP stack (`>= 3 KB`) gates.
 - **Upstream Dependency Watcher (`.github/workflows/dep-watch.yml`)**: Checks **FreeRTOS-Kernel**, **mbedTLS 3.6 LTS**, **LwIP**, **LittleFS**, **TinyUSB**, and **STM32CubeF2 HAL** weekly and opens SHA-pinned update PRs automatically.
-- **Dual-Channel Signed Releases (`.github/workflows/freertos-release.yml`)**: Signs `garadget-ota.bin` with `OTA_SIGNING_KEY_PEM` (ECDSA P-256), publishes GitHub Releases/Pre-Releases with auto-categorized changelogs, and updates GitHub Pages (`ota/stable/` on `v*` tags, `ota/beta/` on `freertos` pushes).
+- **Dual-Channel Signed Releases (`.github/workflows/freertos-release.yml`)**: Signs `garadget-ota.bin` with `OTA_SIGNING_KEY_PEM` (ECDSA P-256) inside the protected `release` environment, publishes GitHub Releases/Pre-Releases with auto-categorized changelogs, and updates GitHub Pages (`ota/stable/` on `v*` tags, `ota/beta/` on `beta` pushes).
 
 </details>
 

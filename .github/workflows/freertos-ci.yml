@@ -2,9 +2,9 @@ name: FreeRTOS CI (Build, Test & Size Gate)
 
 on:
   push:
-    branches: [freertos, master, main]
+    branches: [beta, master, main]
   pull_request:
-    branches: [freertos, master, main]
+    branches: [beta, master, main]
 
 permissions:
   contents: read

@@ -2,7 +2,7 @@ name: Signed Dual-Channel Release & OTA Feed
 
 on:
   push:
-    branches: [freertos]
+    branches: [beta]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -25,6 +25,7 @@ concurrency:
 jobs:
   build-sign-and-release:
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 25
     steps:
       - name: Checkout repository (full history for release notes)
