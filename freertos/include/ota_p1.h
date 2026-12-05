@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 /* ============================================================================
- * Garadget P1 Phase 5A — Stage-2 Swap OTA Layout & Protocol
+ * Garadget P1 — Stage-2 Swap OTA Layout & Protocol
  *
  * Internal 1 MB Flash (STM32F205RGY6):
  *   0x08000000 - 0x08003FFF ( 16 KB, Sector 0)     : Particle USB DFU Bootloader (UNTOUCHED)
@@ -76,7 +76,7 @@ typedef struct __attribute__((packed)) {
 } garadget_ota_header_v2_t;
 
 /* 64-byte rollback metadata stored in SPI2 at GARADGET_OTA_META_OFFSET (0x0BE000).
- * Kept separate from 0x0BF000 so Phase 5A Stage-2 bootloaders need zero USB DFU re-flash. */
+ * Kept separate from 0x0BF000 so existing Stage-2 bootloaders need zero USB DFU re-flash. */
 typedef struct __attribute__((packed)) {
     uint32_t magic;            /* GARADGET_OTA_META_MAGIC */
     uint8_t  has_backup;       /* 1 if SPI2 0x000000 holds a verified previous firmware */

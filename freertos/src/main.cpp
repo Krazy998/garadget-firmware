@@ -1,5 +1,5 @@
 /**
- * Garadget Local Firmware — Phase 1 FreeRTOS V11.3.3 (Particle P1)
+ * Garadget Local Firmware — Standalone FreeRTOS V11.3.3 (Particle P1)
  *
  * Boots behind Particle's untouched 16 KB DFU bootloader at 0x08000000:
  *  - Forces Relay (PB4) & Laser (PB5) LOW before clocks or RTOS start
@@ -333,8 +333,10 @@ void update_status_led(uint32_t tick_idx, garadget::DoorStatus status, uint8_t s
 }
 
 void print_help() {
+    char hdr[64];
+    std::snprintf(hdr, sizeof(hdr), "\r\nGaradget P1 — FreeRTOS (%s) Console\r\n", garadget::kReleaseChannel);
+    cdc_write(hdr);
     cdc_write(
-        "\r\nGaradget P1 — FreeRTOS Phase 5B Console\r\n"
         "Commands:\r\n"
         "  help                          Show this help\r\n"
         "  info                          Kernel, clocks, UID, heap, stacks, flash & Wi-Fi\r\n"
@@ -383,7 +385,7 @@ void print_info() {
     }
     std::snprintf(
         buf, 1024,
-        "\r\n=== Garadget P1 (FreeRTOS Phase 5B) ===\r\n"
+        "\r\n=== Garadget P1 — FreeRTOS (%s) ===\r\n"
         "Firmware     : Garadget Local %s (FreeRTOS %s + LwIP 2.2.1 + mbedTLS 3.6.8)\r\n"
         "MCU          : STM32F205RGY6 @ %lu Hz (26 MHz HSE) | Last Reset: %s\r\n"
         "Flash Base   : 0x%08lX (Stage-2 OTA @ 0x%08lX, Particle DFU @ 0x08000000)\r\n"
@@ -396,6 +398,7 @@ void print_info() {
         "Uptime       : %lu ms\r\n"
         "Heap Free    : %u B (min ever: %u B)\r\n"
         "Stack HWM    : wdg=%u, door=%u, usb=%u, btn=%u, wifi=%u, mqtt=%u words\r\n\r\n",
+        garadget::kReleaseChannel,
         garadget::kFirmwareVersion,
         tskKERNEL_VERSION_NUMBER,
         static_cast<unsigned long>(SystemCoreClock),
@@ -890,7 +893,7 @@ void handle_command(const char* cmd) {
         garadget_rtos::net_get_status(&ns);
         APP_LOCK();
         const bool ok = g_cfg_mgr.toJson(jsonBuf, 1280,
-                                         uid, "FreeRTOS-" tskKERNEL_VERSION_NUMBER,
+                                         uid, g_wifi_mgr.systemVersion(),
                                          ns.ssid, ns.ip, ns.mac);
         APP_UNLOCK();
         if (ok) {

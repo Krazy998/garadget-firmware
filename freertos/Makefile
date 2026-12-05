@@ -33,9 +33,13 @@ TARGET_BIN   := $(BUILD_DIR)/garadget-freertos.bin
 TARGET_MAP   := $(BUILD_DIR)/garadget-app.map
 LINKER_LD    := linker/stm32f205_p1_app.ld
 
+GARADGET_RELEASE_CHANNEL ?= Stable
+
 CPU_FLAGS    := -mcpu=cortex-m3 -mthumb -mfloat-abi=soft
 DEFS         := -DSTM32F205xx -DUSE_HAL_DRIVER -DHSE_VALUE=26000000U \
                 -DGARADGET_FREERTOS \
+                -DGARADGET_RELEASE_CHANNEL_STR='"$(GARADGET_RELEASE_CHANNEL)"' \
+                $(if $(strip $(GARADGET_FW_VERSION)),-DGARADGET_FW_VERSION_STR='"$(GARADGET_FW_VERSION)"',) \
                 -DMBEDTLS_CONFIG_FILE='"garadget_mbedtls_config.h"' \
                 -DLFS_NO_MALLOC -DLFS_NO_DEBUG -DLFS_NO_WARN -DLFS_NO_ERROR
 

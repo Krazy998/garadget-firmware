@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Packs Garadget FreeRTOS P1 Phase 5A/6 images:
+"""Packs Garadget FreeRTOS P1 firmware images:
   1. garadget-ota.bin      : 128-byte v2 garadget_ota_header_v2_t (ECDSA P-256 signed when key present)
                              + garadget-app.raw.bin (for HTTPS/HTTP /api/ota/*)
   2. garadget-freertos.bin : 128 KB padded garadget-boot.bin (Sector 5) + garadget-app.raw.bin (Sectors 6..10)

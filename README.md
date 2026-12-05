@@ -1,11 +1,12 @@
 # Garadget Local Firmware
 
-[![Build & Test](https://github.com/Krazy998/garadget-firmware/actions/workflows/build.yml/badge.svg)](https://github.com/Krazy998/garadget-firmware/actions/workflows/build.yml)
+[![FreeRTOS CI](https://github.com/Krazy998/garadget-firmware/actions/workflows/freertos-ci.yml/badge.svg)](https://github.com/Krazy998/garadget-firmware/actions/workflows/freertos-ci.yml)
 [![Release](https://img.shields.io/github/v/release/Krazy998/garadget-firmware)](https://github.com/Krazy998/garadget-firmware/releases)
-[![Device OS](https://img.shields.io/badge/Particle%20Device%20OS-3.3.1%20(P1)-00adef)](https://github.com/particle-iot/device-os/releases/tag/v3.3.1)
+[![FreeRTOS](https://img.shields.io/badge/FreeRTOS-V11.3.3-22c55e)](https://github.com/FreeRTOS/FreeRTOS-Kernel)
+[![mbedTLS](https://img.shields.io/badge/mbedTLS-3.6.8%20LTS%20(TLS%201.3)-0284c7)](https://github.com/Mbed-TLS/mbedtls)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-A complete, **100% local and cloud-free** C++17 firmware rewrite for the **Garadget** garage door controller (Particle P1), running on **Particle Device OS 3.3.1** with a built-in Web UI, Home Assistant auto-discovery, MQTT, and wireless Local Web OTA updates.
+A complete, **100% local, cloud-free, standalone FreeRTOS V11.3.3** firmware rewrite for the **Garadget** garage door controller (**Particle P1 / STM32F205RGY6 + BCM43362**). Completely replaces Particle Device OS while preserving Particle's untouched USB DFU bootloader (`0x08000000`) for brick-proof recovery.
 
 <p align="center">
   <img src="docs/Garadget_GUI.png" alt="Garadget Local Web UI" width="760">
@@ -13,218 +14,186 @@ A complete, **100% local and cloud-free** C++17 firmware rewrite for the **Garad
 
 ---
 
-## Features
+## Highlights
 
-- **100% Cloudless** — Removes all Particle Cloud and Garadget Cloud dependencies. Runs purely on your local Wi-Fi network (supports DHCP or Static IP + custom DNS).
-- **Built-in Modern Web UI** — Responsive dark/light dashboard hosted directly on the device (`http://<device-ip>/`) with live door animation, Open/Stop/Close buttons, real-time laser reflection meter, and full configuration.
-- **Home Assistant Auto-Discovery & MQTT 3.1.1** — Automatically creates a **Garadget P1** device in Home Assistant (5-state garage cover, laser reflection, brightness, Wi-Fi signal, time in state, alerts, threshold slider, **Stealth Mode** LED switch, **LED Brightness** slider, and reboot button) while keeping backwards-compatible `garadget/<name>/...` MQTT topics.
-- **Built-in Config Backup & Restore** — One-click JSON export/import of settings in the Web UI (**System** tab) plus RGB status LED dimming / Stealth Mode.
-- **Wireless Local Web OTA** — Upload future `.bin` updates right from your browser or `make ota` with built-in P1 header and CRC32 validation.
-- **Original Hardware & Logic Preserved** — Keeps Garadget's laser optical sensor (`D2`/`A0`), multi-click relay controller (`D3`), dry-contact switch option (`D0`, now runtime-selectable), SoftAP Wi-Fi setup (`192.168.0.1`), and local SNTP time/DST alerts — with safety fixes and a 60s hardware watchdog.
-
----
-
-## Quick Install (USB — First Time Only)
-
-You only need USB once to upgrade the P1 bootloader + Device OS to **3.3.1** and flash the initial firmware. All future updates can be uploaded wirelessly via **Local Web OTA**.
-
-### 1. Install USB Flashing Tools (Ubuntu / Debian Example)
-
-No Particle account or login is required — `particle flash --local` works completely offline over USB.
-
-```bash
-# Install dfu-util and curl
-sudo apt update && sudo apt install -y dfu-util curl
-
-# Install the Particle CLI (includes local USB/DFU flashing support)
-bash <(curl -sL https://particle.io/install-cli)
-export PATH="$HOME/bin:$PATH"   # or restart your terminal
-
-# Configure Linux USB permissions (udev rules) for Particle P1
-sudo particle usb configure
-```
-
-> **Note:** On macOS use `brew install dfu-util` + the same `particle.io/install-cli` command. On Windows use the [Particle CLI installer](https://binaries.particle.io/cli/installer/windows/ParticleCLIInstaller.exe). If you skip `particle usb configure` on Linux, just prefix the `particle flash` commands below with `sudo`.
-
-### 2. Download the Release Binaries
-
-Download all 4 `.bin` files from the latest [**GitHub Release**](https://github.com/Krazy998/garadget-firmware/releases) into a folder:
-- `p1-bootloader@3.3.1+lto.bin`
-- `p1-system-part1@3.3.1.bin`
-- `p1-system-part2@3.3.1.bin`
-- `garadget.bin`
-
-### 3. Flash Bootloader, Device OS 3.3.1 & Firmware
-
-Connect your Garadget with a **micro-USB data cable** (not a charge-only cable):
-
-```bash
-# Step A — Bootloader (required if upgrading from Device OS < 2.0)
-# Hold the M button on Garadget for ~3s until the LED blinks DARK BLUE (Listening Mode), then run:
-particle flash --local p1-bootloader@3.3.1+lto.bin
-
-# Step B — Device OS 3.3.1 system parts + Garadget Local firmware
-# particle flash --local automatically puts the P1 into DFU mode (blinking yellow) for each file:
-particle flash --local p1-system-part1@3.3.1.bin
-particle flash --local p1-system-part2@3.3.1.bin
-particle flash --local garadget.bin
-```
-
-> **Troubleshooting:** If any command in Step B says no device was found, manually put the Garadget into **DFU Mode** (hold **`M`** + **`R`**, release **`R`**, keep holding **`M`** until the LED blinks **yellow**), then re-run that command.
-
-### Upgrade Notes
-
-- **Upgrading from legacy v1.26**: Requires flashing the Device OS 3.3.1 bootloader + system parts over USB first. Legacy EEPROM resets to defaults, so the device boots into SoftAP setup mode (`Photon-XXXX` → `http://192.168.0.1/`).
-- **Upgrading from v3.0.0–v3.2.0**: Existing settings and saved Wi-Fi credentials are preserved. However, if no Web Admin Password (`apass`) was configured previously, the device boots into SoftAP setup mode (`Photon-XXXX` → `http://192.168.0.1/`). Use **Set Admin Password Only (Keep Current Wi-Fi)** in the SoftAP UI (or `set apass=...` over USB Serial) to configure a password without re-entering Wi-Fi credentials.
+- **Standalone Modern Stack (Zero Particle Cloud / Zero Device OS)** — Built directly on **FreeRTOS V11.3.3**, **STM32CubeF2 HAL**, **TinyUSB**, **LittleFS** (power-loss-safe SPI NOR filesystem), **LwIP 2.2.1**, and **mbedTLS 3.6.8 LTS**.
+- **TLS 1.3 HTTPS & MQTTS** — Optional local HTTPS web server (port `443`, opt-in toggle in Settings with auto-generated ECDSA P-256 certificate & optional HTTP → HTTPS redirect) plus **MQTTS** (`port 8883`) with custom `/ca.pem` support and ChaCha20-Poly1305 hardware-TRNG acceleration.
+- **ECDSA P-256 Signed Dual-Channel OTA & Automatic Rollback** — Bare-metal **8.4 KB Stage-2 Swap Bootloader** (`0x08020000`) verifies SHA-256 and swaps firmware using an external SPI2 staging slot with **automatic 2-boot rollback** and a 1-click **`Rollback to vX.Y.Z`** button in the Web UI.
+- **Software Updates Card (Stable & Beta Channels)** — Browser-assisted daily update checks against signed GitHub Pages manifests (keeps your P1 100% air-gapped on firewalled IoT VLANs!), inline release notes, **Verify & Install**, and offline manual `.bin` upload.
+- **Clean 3-Tab Web UI v2** — Fast ~17 KB gzipped responsive dashboard with Dark/Light mode: **Dashboard** (live door graphic, reflection threshold bar, activity feed), **Settings** (Network & HTTPS, MQTT & HA, Door/Sensor/LED, Alerts & Time), and **System** (live TIM5 10 kHz per-task CPU & stack profiler, heap/LittleFS telemetry, Software Updates, and recovery actions).
+- **Home Assistant Auto-Discovery** — Preserves the exact lowercase Particle Device UID so existing Home Assistant entities migrate seamlessly (5-state garage cover, reflection, ambient light, Wi-Fi RSSI, uptime/state duration, alerts, threshold slider, **Stealth Mode** LED switch, **LED Brightness** slider, and reboot button).
+- **Zero-App SoftAP Provisioning (`192.168.0.1`)** — Built-in BCM43362 SoftAP (`Garadget-XXXX`), raw-UDP DHCP server, and captive-portal DNS for initial Wi-Fi setup or local Web Admin Password recovery without USB.
 
 ---
 
-## Setup & Usage
+## First-Time Install (USB DFU — One Time Only)
 
-1. **Connect to Wi-Fi & Set Admin Password**: If no Wi-Fi or Web Admin Password is set (or hold **`M`** for 3s until the LED blinks **dark blue**), the device starts its `Photon-XXXX` setup hotspot. Open **`http://192.168.0.1/`** to configure your Wi-Fi, **Web Admin Password** (8–31 printable ASCII characters, required), and optional MQTT settings. You can also use Wi-Fi Setup Mode at any time to set or reset a forgotten Web Admin Password while keeping your existing Wi-Fi.
-2. **Open the Web UI**: Find the device's IP in your router (or type `status` over USB serial at `115200` baud), visit **`http://<garadget-ip>/`**, and sign in with your Web Admin Password.
-3. **Connect Home Assistant**: In the **MQTT & HA** tab, enter your broker host/IP and credentials. The device appears automatically under **Settings → Devices & Services → MQTT** with a direct **Visit** link to the Web UI.
-4. **Calibrate**: Use the live **Reflection %** meter on the Dashboard to set **Reflection Threshold (`srt`)** between your open and closed readings, and match **Door Motion Time (`mtt`)** to your door's travel time.
+Particle's factory 16 KB USB DFU bootloader at `0x08000000` and DCT (`0x08004000–0x0800BFFF`) are **never modified**, so USB DFU recovery always remains available. After this single USB flash, all future updates happen wirelessly via **Software Updates** in the Web UI or `make -C freertos ota`.
+
+### 1. Install `dfu-util`
+```bash
+# Ubuntu / Debian
+sudo apt update && sudo apt install -y dfu-util
+
+# macOS
+brew install dfu-util
+```
+
+### 2. Download `garadget-freertos.bin`
+Download `garadget-freertos.bin` (combined Stage-2 bootloader + FreeRTOS app) from the latest [**GitHub Release**](https://github.com/Krazy998/garadget-firmware/releases).
+
+### 3. Flash via USB DFU
+Connect the Garadget with a **micro-USB data cable**, enter **DFU Mode** (hold **`M`** + tap **`R`**, keep holding **`M`** until the LED blinks **yellow**), and run:
+```bash
+dfu-util -d 2b04:d008 -a 0 -s 0x08020000:leave -D garadget-freertos.bin
+```
+*(On Linux without Particle udev rules, prefix with `sudo`.)*
+
+---
+
+## First-Time Setup
+
+1. **Connect to Wi-Fi & Set Admin Password**: On a fresh flash (or anytime you hold **`M`** for **3 seconds** until the LED blinks **blue** and release), the device broadcasts open Wi-Fi **`Garadget-XXXX`** with a pulsing deep-blue LED. Connect and open **`http://192.168.0.1/`** (captive portal pops up automatically) to select your 2.4 GHz Wi-Fi network and set a **Web Admin Password** (8–31 printable ASCII characters).
+2. **Open the Dashboard**: Visit **`http://<garadget-ip>/`** (find the IP in your router or via `info` over USB serial at `115200` baud) and unlock with your Web Admin Password.
+3. **Optional — Enable HTTPS (TLS 1.3)**: Go to **Settings → Network & HTTPS**, toggle **Enable HTTPS Server (Port 443)** on, and click **Save HTTPS Settings** to generate an ECDSA P-256 certificate in LittleFS (and optionally enable **Redirect HTTP → HTTPS**).
+4. **Connect Home Assistant / MQTT(S)**: Go to **Settings → MQTT & Home Assistant**, enter your broker host/port/credentials (enable **Use TLS (MQTTS)** for port `8883` and optionally upload `/ca.pem`).
+5. **Calibrate**: Use the live **Reflection %** bar on the Dashboard to tune **Reflection Threshold** and **Door Motion Time** under **Settings → Door, Sensor & LED**.
+
+---
+
+## Wireless Software Updates & Rollback
+
+Open **System → Software Updates** in the Web UI:
+- **Online Verified Updates (Stable / Beta)**: When enabled in **Settings → Network & HTTPS → Software Update Policy**, your browser checks the signed GitHub Pages feed (`Stable` or `Beta` channel) once every 24 hours — **your P1 needs zero outbound internet access**. Clicking **Verify & Install** streams the signed `garadget-ota.bin` over LAN in 2.5 KB chunks while the P1 cryptographically verifies the **ECDSA P-256 signature** and **SHA-256 read-back** before swapping.
+- **Offline Manual Upload**: Always available right below the online card — upload any local `garadget-ota.bin`, or from terminal:
+  ```bash
+  make -C freertos ota HOST=192.168.150.16 PASS=yourpassword
+  ```
+- **Automatic & 1-Click Rollback**: Every OTA swap preserves your previous working firmware in external SPI2 flash. If a new build fails to boot cleanly after 2 attempts, the Stage-2 bootloader **automatically rolls back**; you can also click **`Rollback to vX.Y.Z`** manually at any time.
 
 ---
 
 ## Security & Trust Model
 
-- **Mandatory Admin Password (No LAN Claim Window)**: The device will not join the LAN with an empty Web Admin Password. If EEPROM is fresh, factory-reset, or corrupt, it automatically enters SoftAP setup mode (`192.168.0.1`). Passwords require **8–31 printable ASCII characters** and can only be initialized or reset via SoftAP (physical proximity) or USB Serial (`set apass=...`).
-- **Admin Password = Full Code Execution**: Anyone who knows the Web Admin Password can upload and flash any valid Particle P1 firmware binary over **Local Web OTA** (`POST /api/ota`). The OTA validator verifies the P1 header, flash bounds, exact length, and IEEE 802.3 CRC32 (integrity against corruption/wrong platform), not cryptographic signatures. Treat the admin password with the same care as root/admin credentials.
-- **Auth & CSRF Protection**: `/api/*` endpoints enforce constant-time `X-Auth-Token` checks plus same-origin and non-simple `Content-Type` CSRF checks. Local LAN rate limiting is intentionally omitted so legitimate automation clients and browser tabs on trusted LANs cannot lock each other out on this low-power controller.
-- **Scoped MQTT Access**: `garadget/<name>/set-config` over MQTT is limited to operational sensor, door timing, alert, timezone, and LED parameters — it cannot change `apass`, static IP/network settings, MQTT broker credentials, NTP server, or reset factory defaults.
-- **Local LAN Transport**: Due to Particle P1 RAM limits, LAN HTTP (port 80) and MQTT (port 1883) run unencrypted on your local network. Keep the device on a trusted LAN/IoT VLAN and do not port-forward it to the internet.
-
----
-
-## Wireless Updates (Local Web OTA)
-
-- **Browser**: Open `http://<garadget-ip>/` → **System** tab → select `garadget.bin` → **Upload & Flash Firmware**.
-- **Terminal**:
-  ```bash
-  make ota HOST=192.168.1.50 PASS=yourpassword
-  ```
-
-Updates stream into the P1's dedicated OTA staging slot and validate the Particle P1 platform ID, flash bounds, length, and IEEE 802.3 CRC32 before rebooting (and return `503` if a door relay click sequence is in progress).
+- **Cryptographically Signed OTA (ECDSA P-256)**: Online firmware installs always verify a 64-byte ECDSA P-256 signature against the public key baked into firmware (`freertos/include/ota_pubkey.h`). Offline manual uploads also require a valid signature by default (with an opt-in *"Allow unsigned offline dev builds"* toggle in Settings for local development).
+- **Mandatory Admin Password & CSRF Protection**: All `/api/*` endpoints require a configured 8–31 char Web Admin Password (`X-Auth-Token`, constant-time compare) plus same-origin `Origin`/`Host` and non-simple `Content-Type` CSRF checks. Passwords can only be initialized or reset via physical proximity (SoftAP or USB Serial).
+- **Air-Gapped IoT VLAN Friendly**: Browser-assisted update checks keep the P1 completely off the public internet — no outbound firewall rules required.
+- **Optional Local TLS 1.3**: Enable HTTPS (`port 443`) and MQTTS (`port 8883`) to encrypt dashboard, OTA, and broker traffic on your LAN.
+- **Scoped MQTT Access**: `garadget/<name>/set-config` over MQTT only allows operational sensor, door timing, alert, timezone, and LED changes — privileged network, broker, TLS, OTA, and password settings are blocked.
+- See [SECURITY.md](SECURITY.md) for vulnerability reporting and full threat model.
 
 ---
 
 ## Reference & Developer Docs
 
 <details>
-<summary><strong>Building from Source & Local Toolchain Setup (Ubuntu / Linux, 100% Offline)</strong></summary>
+<summary><strong>Internal & External Flash Memory Map (STM32F205 + MX25L8006E)</strong></summary>
 
-This repository includes a self-contained offline toolchain installer (`scripts/setup-toolchain.sh`) that fetches **Particle Device OS v3.3.1**, the official P1 Device OS 3.3.1 `.bin` files (bootloader + system parts), and **GNU Arm Embedded Toolchain 10.2.1** into `.toolchain/` (gitignored) — no Particle Workbench or Particle Cloud login needed.
+### Internal 1 MB Flash (`STM32F205RGY6`)
+| Address Range | Size | Sector(s) | Purpose |
+| --- | --- | --- | --- |
+| `0x08000000 – 0x08003FFF` | 16 KB | Sector 0 | Particle USB DFU Bootloader (**UNTOUCHED**) |
+| `0x08004000 – 0x0800BFFF` | 32 KB | Sectors 1–2 | Particle DCT1/DCT2 (**UNTOUCHED**) |
+| `0x0800C000 – 0x0801FFFF` | 80 KB | Sectors 3–4 | Legacy EEPROM (**UNTOUCHED**) |
+| `0x08020000 – 0x0803FFFF` | 128 KB | Sector 5 | Garadget Stage-2 Swap Bootloader (~8.4 KB) |
+| `0x08040000 – 0x080DFFFF` | 640 KB | Sectors 6–10 | Active FreeRTOS Application (`garadget-app`) |
+| `0x080E0000 – 0x080FFFFF` | 128 KB | Sector 11 | Power-loss-safe OTA Swap Scratch Sector |
 
-### 1. Install Ubuntu Build Prerequisites
+### External 1 MB SPI2 NOR Flash (`MX25L8006E`)
+| Offset Range | Size | Purpose |
+| --- | --- | --- |
+| `0x000000 – 0x09FFFF` | 640 KB | OTA Staging / Automatic Rollback Backup Slot |
+| `0x0BE000 – 0x0BEFFF` | 4 KB | Versioned Rollback Metadata (`OTAM`) |
+| `0x0BF000 – 0x0BFFFF` | 4 KB | Stage-2 Swap Control Block (`OTAC`) |
+| `0x0C0000 – 0x0FFFFF` | 256 KB | LittleFS (`/config.bin`, `/wifi.bin`, `/server.crt`, `/server.key`, `/ca.pem`) |
+
+</details>
+
+<details>
+<summary><strong>Building from Source (Ubuntu / Linux)</strong></summary>
+
 ```bash
-sudo apt update && sudo apt install -y build-essential git curl python3 xxd dfu-util
-```
+# 1. Install prerequisites
+sudo apt update && sudo apt install -y build-essential git curl python3 openssl dfu-util
 
-### 2. Clone & Download the Local Particle Toolchain
-```bash
-git clone https://github.com/Krazy998/garadget-firmware.git
-cd garadget-firmware
-
-# Downloads Device OS 3.3.1 source, P1 OS 3.3.1 binaries, and GCC ARM 10.2.1 into .toolchain/
+# 2. Fetch GCC ARM 10.2.1, BCM43362 radio assets, and pinned FreeRTOS/mbedTLS/LwIP/TinyUSB/LittleFS deps
 make toolchain
-```
+make -C freertos deps
 
-After `make toolchain` finishes, you'll have:
-- `.toolchain/deviceOS/3.3.1/` — Particle Device OS 3.3.1 SDK & build system
-- `.toolchain/gcc-arm/10.2.1/` — `arm-none-eabi-gcc` 10.2.1 cross-compiler
-- `.toolchain/device-os-bins/3.3.1/` — `p1-bootloader@3.3.1+lto.bin`, `p1-system-part1@3.3.1.bin`, `p1-system-part2@3.3.1.bin`
+# 3. Optional: generate your own ECDSA P-256 OTA signing keypair (gitignored private key)
+python3 freertos/scripts/gen-ota-key.py
 
-### 3. Test & Compile
-```bash
-# Run native C++17 host unit tests
-make test
+# 4. Run native C++17 host unit tests, embed Web UI, and compile Stage-2 boot + FreeRTOS app
+make web && make test && make -C freertos -j4
 
-# Embed gzipped Web UI & compile target/garadget.bin (~108 KB / 128 KB P1 user slot)
-make firmware
-```
-
-### 4. Flash Directly from the Repo
-```bash
-# First-time OS upgrade + firmware flash via Particle CLI
-particle flash --local .toolchain/device-os-bins/3.3.1/p1-bootloader@3.3.1+lto.bin
-particle flash --local .toolchain/device-os-bins/3.3.1/p1-system-part1@3.3.1.bin
-particle flash --local .toolchain/device-os-bins/3.3.1/p1-system-part2@3.3.1.bin
-particle flash --local target/garadget.bin
-
-# Or raw dfu-util (device in DFU blinking-yellow mode; bootloader still requires Listening Mode)
-# Note: make flash-os exits DFU mode after flashing system-part2 (:leave); re-enter DFU mode before make flash
-make flash-os
-make flash
+# 5. Flash via USB DFU (first time) or wireless HTTPS OTA
+make -C freertos flash-dfu
+make -C freertos ota HOST=192.168.150.16 PASS=yourpassword
 ```
 
 </details>
 
 <details>
-<summary><strong>MQTT Topics & Home Assistant Discovery</strong></summary>
+<summary><strong>MQTT Topics & Home Assistant Auto-Discovery</strong></summary>
 
 Default topic root for Device Name `Garage`:
 
 | Topic | Direction | Payload |
 | --- | --- | --- |
 | `garadget/Garage/LWT` | Publish (retained) | `Online` / `Offline` |
-| `garadget/Garage/status` | Publish (retained) | `{"status":"closed","time":"5m","sensor":84,"bright":40,"signal":-58,"ip":"192.168.1.50"}` |
+| `garadget/Garage/status` | Publish (retained) | `{"status":"closed","time":"5m","sensor":84,"bright":40,"signal":-58,"ip":"192.168.150.16"}` |
 | `garadget/Garage/config` | Publish (retained) | JSON config (passwords redacted) |
 | `garadget/Garage/alert` | Publish | `{"name":"Garage","type":"timeout","data":"20m"}` |
 | `garadget/Garage/command` | Subscribe | `open`, `close`, `stop`, `toggle`, `get-status`, `get-config`, `reboot`, `refresh-discovery` |
-| `garadget/Garage/set-config` | Subscribe | JSON or `key=val\|key=val` (operational sensor/alert/LED keys only; network/broker/NTP/password blocked) |
+| `garadget/Garage/set-config` | Subscribe | JSON or `key=val\|key=val` (operational keys only) |
 | `garadget/Garage/set-threshold` | Subscribe | Integer `1`–`80` |
-| `garadget/Garage/set-stealth` | Subscribe | `ON` / `OFF` (Home Assistant Stealth Mode switch) |
-| `garadget/Garage/set-led-brightness` | Subscribe | Integer `0`–`100` (Home Assistant LED Brightness slider) |
+| `garadget/Garage/set-stealth` | Subscribe | `ON` / `OFF` |
+| `garadget/Garage/set-led-brightness` | Subscribe | Integer `0`–`100` |
 | `homeassistant/status` | Subscribe | Re-publishes discovery on HA `online` birth message |
-
-**Auto-discovered Home Assistant entities:** Garage Door (`cover`), Reflection (`sensor`), Ambient Brightness (`sensor`), Wi-Fi Signal (`sensor`), Time in State (`sensor`), Last Alert (`sensor`), Sensor Threshold (`number`), Stealth Mode (`switch`), LED Brightness (`number`), and Reboot (`button`).
 
 </details>
 
 <details>
 <summary><strong>Local REST API & USB Serial CLI</strong></summary>
 
-### REST API (`http://<garadget-ip>`)
-All `/api/*` endpoints require a configured Web Admin Password (`apass`, 8–31 printable ASCII characters, initialized via SoftAP or USB Serial) and header `X-Auth-Token: <password>`. State-changing `POST /api/{config,command,system}` requests require `Content-Type: application/json`, and `POST /api/ota` requires `Content-Type: application/octet-stream`.
+### REST API (`http://` or `https://<garadget-ip>`)
+All `/api/*` endpoints require `X-Auth-Token: <admin-password>` and CSRF headers (`Content-Type: application/json` for JSON endpoints, `application/octet-stream` for OTA chunks, `application/x-pem-file` for CA cert).
 
 | Method & Path | Description |
 | --- | --- |
-| `GET /` | Gzipped Web UI dashboard |
-| `GET /api/status` | Live door state, sensor readings, network, MQTT, NTP, memory & alert history |
-| `GET /api/config` | Current configuration JSON (passwords masked as boolean flags) |
-| `POST /api/config` | Update configuration parameters (`Content-Type: application/json`) |
-| `POST /api/command` | Execute door command (`Content-Type: application/json`): `{"command":"open\|close\|stop\|toggle"}` |
-| `POST /api/system` | Execute action (`Content-Type: application/json`): `{"action":"scan\|sync-time\|ha-rediscover\|wifi-setup\|clear-wifi\|reboot\|factory-reset"}` |
-| `POST /api/ota` | Stream raw `garadget.bin` (`Content-Type: application/octet-stream`) for validated local OTA flash (`503` if relay busy) |
+| `GET /` | Gzipped Web UI v2 dashboard |
+| `GET /api/status` | Door state, sensor readings, network, MQTT, NTP, uptime & alert history |
+| `GET /api/perf` | Hardware `TIM5` per-task CPU %, stack HWM, heap, LittleFS, RSSI, reset cause & OTA state |
+| `GET /api/config` / `POST /api/config` | Read or atomically update configuration parameters |
+| `GET /api/tls` / `POST /api/tls/regen` / `POST /api/tls/ca` | Inspect TLS state, regenerate ECDSA P-256 HTTPS cert, upload/clear `/ca.pem` |
+| `GET /api/ota/info` / `POST /api/ota/rollback` | Query OTA signing key ID & backup version; trigger 1-click Stage-2 rollback |
+| `POST /api/ota/{begin,chunk,finish}` | Keep-alive 2.5 KB chunked ECDSA-verified OTA upload |
+| `POST /api/command` / `POST /api/system` | Door commands (`open\|close\|stop\|toggle`) & maintenance actions |
 
-### USB Serial CLI (`115200` baud)
-`help` · `status` · `config` · `set key=val|k=v` · `open` · `close` · `stop` · `toggle` · `scan` · `wifi-setup` · `clear-wifi` · `reboot` · `factory-reset`
+### USB Serial CLI (`115200` baud via TinyUSB CDC-ACM)
+`help` · `info` · `perf` · `ota` · `tls [regen | clear-ca]` · `wifi info | scan | join | ap [stop] | forget` · `net` · `mqtt` · `dns <host>` · `sntp [server]` · `status` · `scan` · `open | close | stop | toggle` · `config` · `set <key> <val>` · `defaults` · `flash` · `rng` · `btn` · `led <...>` · `dfu` · `reboot`
 
 </details>
 
 <details>
-<summary><strong>Hardware Pinout & Physical Button</strong></summary>
+<summary><strong>Hardware Pinout & Physical M-Button</strong></summary>
 
 | Pin | Function |
 | --- | --- |
-| `D2` | Laser emitter (1 ms pulse during optical scan) |
-| `A0` | Phototransistor analog input (12-bit ADC) |
-| `D3` | Relay driver (forced `LOW` on boot) |
-| `D0` | Optional dry-contact reed/limit switch (`INPUT_PULLUP` in Switch NO/NC mode) |
-| `M` button | Hold **3s** = SoftAP Wi-Fi Setup (`192.168.0.1`) · Hold **10s** = Factory Reset |
+| `D2` (`PB5`) | Laser emitter (forced `LOW` on reset, 1 ms scan pulse) |
+| `A0` (`PC5`) | Phototransistor analog input (12-bit `ADC1_IN15`) |
+| `D3` (`PB4`) | Opener relay driver (forced `LOW` on reset + independent FreeRTOS safety cutoff timer) |
+| `D0` (`PB7`) | Optional dry-contact reed/limit switch (`INPUT_PULLUP` in Switch NO/NC mode) |
+| `M` button (`PC7`) | Hold **3–6 s** (blinking **blue**) & release = SoftAP Setup (`192.168.0.1`) · Hold **8 s** (blinking **yellow**) = Particle USB DFU |
 
 </details>
 
 <details>
-<summary><strong>Key Reliability & Safety Improvements Over Original v1.26</strong></summary>
+<summary><strong>Automated CI/CD & Release Channels</strong></summary>
 
-- `SYSTEM_MODE(MANUAL)` + `SYSTEM_THREAD(ENABLED)` + 60s `ApplicationWatchdog` so network hiccups never stall door sensing or relay timing.
-- Local UDP SNTP client (`pool.ntp.org` by default, or any LAN NTP IP) replaces Particle Cloud time sync, with fixed Southern Hemisphere DST support.
-- Signed, clamped laser reflection math fixes unsigned underflow in bright sunlight and honors configurable sample averaging (`srr`).
-- Zero-heap static-buffer MQTT 3.1.1 client with non-blocking incremental parser (fixes memory leaks and socket-hang lockups) and DNS hostname support.
-- IEEE 802.3 CRC32-verified EEPROM config with schema versioning and redacted secrets in JSON responses.
+- **PR Validation (`.github/workflows/freertos-ci.yml`)**: Verifies embedded Web UI freshness, runs all host unit tests (`-Werror`), builds Stage-2 boot + FreeRTOS app, and enforces Flash (`<= 640 KB`) and MSP stack (`>= 3 KB`) gates.
+- **Upstream Dependency Watcher (`.github/workflows/dep-watch.yml`)**: Checks **FreeRTOS-Kernel**, **mbedTLS 3.6 LTS**, **LwIP**, **LittleFS**, **TinyUSB**, and **STM32CubeF2 HAL** weekly and opens SHA-pinned update PRs automatically.
+- **Dual-Channel Signed Releases (`.github/workflows/freertos-release.yml`)**: Signs `garadget-ota.bin` with `OTA_SIGNING_KEY_PEM` (ECDSA P-256), publishes GitHub Releases/Pre-Releases with auto-categorized changelogs, and updates GitHub Pages (`ota/stable/` on `v*` tags, `ota/beta/` on `freertos` pushes).
 
 </details>
 
@@ -234,6 +203,4 @@ All `/api/*` endpoints require a configured Web Admin Password (`apass`, 8–31 
 
 - **Changelog**: See [CHANGELOG.md](CHANGELOG.md) for full release history.
 - **Original Project**: Based on the [Garadget](https://github.com/Garadget/firmware) project by Denis Grisak. This is an independent, unofficial, cloud-free rewrite.
-- **AI-Assisted Rewrite**: This modern cloud-free rewrite was authored with **Gemini 4 Neon AI** to keep existing Garadget hardware alive with long-term local support for users still running these devices.
-- **SoftAP RSA**: Uses Tom Wu's BSD-licensed `jsbn` RSA library (`web/softap/rsa-utils/`) for Particle P1 SoftAP credential encryption.
 - **License**: GNU General Public License v3.0 — see [LICENSE](LICENSE).

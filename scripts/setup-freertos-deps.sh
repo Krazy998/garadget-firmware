@@ -87,4 +87,4 @@ clone_pinned "mbedtls"             "https://github.com/Mbed-TLS/mbedtls.git"    
 
 echo ""
 echo "==> FreeRTOS dependencies ready in ${DEPS_DIR}"
-echo "    Build Phase 0 firmware with: make -C freertos"
+echo "    Build firmware with: make -C freertos"

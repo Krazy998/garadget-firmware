@@ -11,7 +11,16 @@ namespace garadget {
 inline constexpr uint8_t kFirmwareMajor = 3;
 inline constexpr uint8_t kFirmwareMinor = 4;
 inline constexpr uint8_t kFirmwarePatch = 0;
+#ifdef GARADGET_FW_VERSION_STR
+inline constexpr const char* kFirmwareVersion = GARADGET_FW_VERSION_STR;
+#else
 inline constexpr const char* kFirmwareVersion = "3.4.0";
+#endif
+#ifdef GARADGET_RELEASE_CHANNEL_STR
+inline constexpr const char* kReleaseChannel = GARADGET_RELEASE_CHANNEL_STR;
+#else
+inline constexpr const char* kReleaseChannel = "Stable";
+#endif
 inline constexpr const char* kModelName = "Garadget P1";
 inline constexpr const char* kManufacturer = "Garadget";
 

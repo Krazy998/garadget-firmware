@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [Unreleased] — Standalone FreeRTOS V11.3.3 Rewrite
+
+### Added
+- **Standalone FreeRTOS V11.3.3 OS Stack**: Complete replacement of Particle Device OS 3.3.1 on Particle P1 (`STM32F205RGY6 @ 120 MHz`, `BCM43362` SDIO FullMAC Wi-Fi, `MX25L8006E` SPI2 NOR flash with power-loss-safe **LittleFS v2.11.3**, **TinyUSB 0.21.0** CDC-ACM CLI, and **LwIP 2.2.1** TCP/IP + DHCP/Static IP + DNS + SNTPv4) while preserving Particle's untouched USB DFU bootloader at `0x08000000`.
+- **TLS 1.3 HTTPS & MQTTS (`mbedTLS 3.6.8 LTS`)**:
+  - Opt-in local HTTPS web server (`port 443`, `htps` config flag) with on-demand ECDSA P-256 self-signed certificate generation in LittleFS (`/server.crt`, `/server.key`), ChaCha20-Poly1305 cipher enforcement, TLS 1.3 session tickets, and optional `Redirect HTTP -> HTTPS` (`htpo`).
+  - Encrypted MQTTS client (`port 8883`, `mqts` flag) supporting TLS 1.3/1.2, RSA-PSS broker certificates, custom `/ca.pem` Root CA upload/clear, and explicit self-signed skip-verify (`mqinsec`).
+- **Stage-2 Swap OTA Bootloader & ECDSA P-256 Signed Dual-Channel Updates**:
+  - Bare-metal 8.4 KB Stage-2 swap bootloader in Sector 5 (`0x08020000`) with power-loss-safe 5-sector swap via Sector 11 scratch, automatic 2-boot trial rollback, SPI2 SHA-256 read-back verification, and automatic DFU fallback if app vectors are invalid.
+  - 128-byte signed OTA v2 header verified on-device using **ECDSA P-256 + SHA-256** (`freertos/include/ota_pubkey.h`), 2.5 KB keep-alive chunked HTTPS/HTTP upload (`/api/ota/{begin,chunk,finish}`), versioned rollback backup metadata (`0x0BE000`), and 1-click **`Rollback to vX.Y.Z`** (`POST /api/ota/rollback`).
+  - Browser-assisted **Software Updates** card with **Stable** and **Beta** channel selection (`upbeta`), disablable daily 24h checks (`upchk`), inline safe Markdown release notes, **Verify & Install**, and offline manual `.bin` upload.
+- **SoftAP `192.168.0.1` Wi-Fi & Password Provisioning**: Native BCM43362 SoftAP (`Garadget-XXXX`), zero-thread raw-UDP DHCP server (`192.168.0.10–25`), captive-portal DNS (`* -> 192.168.0.1`), mobile setup portal, and physical M-button hold (`3–6 s` blinking blue = SoftAP, `8 s` blinking yellow = Particle DFU).
+- **Web UI v2 Redesign & Hardware Telemetry**: Clean 3-tab interface (**Dashboard**, **Settings** with 4 sub-tabs, **System** diagnostics), Dark/Light toggle, hardware `TIM5` 10 kHz per-task CPU & stack watermark profiler (`GET /api/perf`, `perf` CLI), and persistent `Last Reset` fault diagnostics (`RTC->BKP2R/BKP3R` + `RCC->CSR`).
+- **Automated CI/CD & Dependency Watcher**: Added `.github/workflows/freertos-ci.yml` (build/test/size gates), `.github/workflows/dep-watch.yml` (weekly SHA-pinned upstream FreeRTOS/mbedTLS/LwIP/LittleFS/TinyUSB/HAL PR watcher), and `.github/workflows/freertos-release.yml` (ECDSA-signed Stable & Beta releases + GitHub Pages OTA feed).
+
+---
+
 ## [3.4.0] - 2026-11-28
 
 ### Removed

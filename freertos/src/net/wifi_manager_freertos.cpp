@@ -2,6 +2,7 @@
 
 #include "net_p1.h"
 #include "p1_board.h"
+#include "version.h"
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -15,7 +16,8 @@ void WifiManager::cacheSystemInfo() {
     char uid[25];
     p1_unique_id_hex(uid);
     std::snprintf(deviceId_, sizeof(deviceId_), "%s", uid);
-    std::snprintf(systemVersion_, sizeof(systemVersion_), "FreeRTOS-%s", tskKERNEL_VERSION_NUMBER);
+    std::snprintf(systemVersion_, sizeof(systemVersion_), "FreeRTOS %s (%s)",
+                  tskKERNEL_VERSION_NUMBER, garadget::kReleaseChannel);
 }
 
 void WifiManager::init(uint32_t nowMs, const DeviceConfig& cfg) {

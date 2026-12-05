@@ -89,6 +89,7 @@ jobs:
         env:
           OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
           GARADGET_FW_VERSION: ${{ steps.meta.outputs.version }}
+          GARADGET_RELEASE_CHANNEL: ${{ steps.meta.outputs.channel == 'beta' && 'Beta' || 'Stable' }}
         run: |
           if [[ -z "${OTA_SIGNING_KEY_PEM}" ]]; then
             echo "ERROR: OTA_SIGNING_KEY_PEM secret is required for signed releases!" >&2
