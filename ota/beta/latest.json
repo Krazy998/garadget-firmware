@@ -1,13 +1,13 @@
 {
-  "version": "4.0.1-beta.3",
-  "tag": "v4.0.1-beta.3",
+  "version": "4.0.1-beta.4",
+  "tag": "v4.0.1-beta.4",
   "channel": "beta",
-  "published_at": "2026-12-05T08:52:09Z",
+  "published_at": "2026-12-05T09:11:22Z",
   "published_human": "05 Dec 2026",
   "signed": "ecdsa-p256",
   "size": 574424,
-  "sha256": "7350fae56b58b9d6eac6d15ab4bb2d50fb396fd915f3fc4b4a0fa3c93536c4db",
+  "sha256": "32f493a6a2789ad03d0c6f412e3122cfb3558fe555c3654edbc1093e473d85d7",
   "bin_url": "https://krazy998.github.io/garadget-firmware/ota/beta/garadget-ota.bin",
-  "release_url": "https://github.com/Krazy998/garadget-firmware/releases/tag/v4.0.1-beta.3",
-  "notes": "### SECURITY & OTA HARDENING\n- **Prevent Stale Rollback After Aborted OTA**: Clear `has_backup` metadata in SPI2 (`0x0BE000`) immediately inside `ota_stage_begin()` before overwriting the shared SPI2 `0x000000` staging/backup slot, ensuring an interrupted upload can never leave the 1-click **Rollback** button pointing at partially written flash.\n- **Pin Online Manifest & Release URLs in Web UI**: Enforce strict origin prefixes on `bin_url` (`https://krazy998.github.io/garadget-firmware/ota/`) and `release_url` (`https://github.com/Krazy998/garadget-firmware/`) in the Software Updates UI before enabling downloads or setting external links.\n- **Eliminate `Host`-Header Open Redirect on Port 80**: When **Redirect HTTP \u2192 HTTPS** (`htpo`) is enabled, redirect strictly to the device's own LAN IP (`ns.ip`) and reject protocol-relative `//` paths instead of reflecting untrusted client `Host` headers.\n- **Relay-Busy OTA Guard & Boundary Hardening**: Reject `/api/ota/begin`, `/api/ota`, and `/api/ota/rollback` with `503 Service Unavailable` (`relay_busy`) while a door relay click sequence is active, fix monolithic `POST /api/ota` `kMaxOta` for 128-byte v2 signed headers, use overflow-safe remaining-size checks in `ota_stage_write()`, and add `*.pem`/`*.key`/`*.p12`/`*.pfx` rules to `.gitignore`.\n\n### RECENT BETA CHANGES\n- harden rollback metadata, manifest URL pinning, HTTPS redirect & relay guard (v4.0.1)\n- update README with v4.0.0 Web UI screenshots [skip ci]\n"
+  "release_url": "https://github.com/Krazy998/garadget-firmware/releases/tag/v4.0.1-beta.4",
+  "notes": "### SECURITY & OTA HARDENING\n- **Prevent Stale Rollback After Aborted OTA**: Clear `has_backup` metadata in SPI2 (`0x0BE000`) immediately inside `ota_stage_begin()` before overwriting the shared SPI2 `0x000000` staging/backup slot, ensuring an interrupted upload can never leave the 1-click **Rollback** button pointing at partially written flash.\n- **Pin Online Manifest & Release URLs in Web UI**: Enforce strict origin prefixes on `bin_url` (`https://krazy998.github.io/garadget-firmware/ota/`) and `release_url` (`https://github.com/Krazy998/garadget-firmware/`) in the Software Updates UI before enabling downloads or setting external links.\n- **Eliminate `Host`-Header Open Redirect on Port 80**: When **Redirect HTTP \u2192 HTTPS** (`htpo`) is enabled, redirect strictly to the device's own LAN IP (`ns.ip`) and reject protocol-relative `//` paths instead of reflecting untrusted client `Host` headers.\n- **Relay-Busy OTA Guard & Boundary Hardening**: Reject `/api/ota/begin`, `/api/ota`, and `/api/ota/rollback` with `503 Service Unavailable` (`relay_busy`) while a door relay click sequence is active, fix monolithic `POST /api/ota` `kMaxOta` for 128-byte v2 signed headers, use overflow-safe remaining-size checks in `ota_stage_write()`, and add `*.pem`/`*.key`/`*.p12`/`*.pfx` rules to `.gitignore`.\n\n### RECENT BETA CHANGES\n- rename beta channel branch to beta and bind signing to release environment\n- harden rollback metadata, manifest URL pinning, HTTPS redirect & relay guard (v4.0.1)\n"
 }
