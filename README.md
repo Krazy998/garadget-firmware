@@ -74,7 +74,8 @@ Open **System → Software Updates** in the Web UI:
   ```bash
   make -C freertos ota HOST=192.168.1.50
   ```
-- **Automatic & 1-Click Rollback**: Every OTA swap preserves your previous working firmware in external SPI2 flash. If a new build fails to boot cleanly after 2 attempts, the Stage-2 bootloader **automatically rolls back**; you can also click **`Rollback to vX.Y.Z`** manually at any time.
+- **Automatic & 1-Click Rollback**: Every OTA swap preserves your previous working firmware in external SPI2 flash. A trial OTA boot only confirms after uptime ≥ `10 s` with Wi-Fi + HTTP serving; if networking fails to come up (`60 s` on radio init failure, `300 s` waiting for an offline router), it auto-reboots so the Stage-2 bootloader **automatically rolls back** after 2 unconfirmed boots (Bootloader v2) or 3 boots (Bootloader v1). You can also click **`Rollback to vX.Y.Z`** manually at any time.
+- **Bootloader v2 Note (`v4.1.1+`)**: Wireless OTA only updates the FreeRTOS application (`0x08040000`), never the Stage-2 bootloader in Sector 5 (`0x08020000`). Existing `v4.0.x` devices upgrading wirelessly continue safely on Bootloader v1 (single control sector `0x0BF000`); flash `garadget-freertos.bin` once via USB DFU if you also want Bootloader v2's atomic A/B control sectors (`0x0BF000`/`0x0BD000`) and exact 2-boot limit (check `ota` over USB serial for `Boot ABI: v2 (A/B ctrl)`).
 
 ---
 
@@ -100,16 +101,17 @@ Open **System → Software Updates** in the Web UI:
 | `0x08000000 – 0x08003FFF` | 16 KB | Sector 0 | Particle USB DFU Bootloader (**UNTOUCHED**) |
 | `0x08004000 – 0x0800BFFF` | 32 KB | Sectors 1–2 | Particle DCT1/DCT2 (**UNTOUCHED**) |
 | `0x0800C000 – 0x0801FFFF` | 80 KB | Sectors 3–4 | Legacy EEPROM (**UNTOUCHED**) |
-| `0x08020000 – 0x0803FFFF` | 128 KB | Sector 5 | Garadget Stage-2 Swap Bootloader (~8.4 KB) |
+| `0x08020000 – 0x0803FFFF` | 128 KB | Sector 5 | Garadget Stage-2 Swap Bootloader (~8.6 KB) |
 | `0x08040000 – 0x080DFFFF` | 640 KB | Sectors 6–10 | Active FreeRTOS Application (`garadget-app`) |
-| `0x080E0000 – 0x080FFFFF` | 128 KB | Sector 11 | Power-loss-safe OTA Swap Scratch Sector |
+| `0x080E0000 – 0x080FFFFF` | 128 KB | Sector 11 | OTA Swap Scratch Sector |
 
 ### External 1 MB SPI2 NOR Flash (`MX25L8006E`)
 | Offset Range | Size | Purpose |
 | --- | --- | --- |
 | `0x000000 – 0x09FFFF` | 640 KB | OTA Staging / Automatic Rollback Backup Slot |
+| `0x0BD000 – 0x0BDFFF` | 4 KB | Stage-2 A/B Swap Control Block Slot B (`OTAC`, Bootloader v2+) |
 | `0x0BE000 – 0x0BEFFF` | 4 KB | Versioned Rollback Metadata (`OTAM`) |
-| `0x0BF000 – 0x0BFFFF` | 4 KB | Stage-2 Swap Control Block (`OTAC`) |
+| `0x0BF000 – 0x0BFFFF` | 4 KB | Stage-2 A/B Swap Control Block Slot A (`OTAC`) |
 | `0x0C0000 – 0x0FFFFF` | 256 KB | LittleFS (`/config.bin`, `/wifi.bin`, `/server.crt`, `/server.key`, `/ca.pem`) |
 
 </details>

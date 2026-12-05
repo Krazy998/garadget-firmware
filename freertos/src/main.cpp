@@ -1075,12 +1075,18 @@ void door_task(void* arg) {
             if (up >= 10000u && netHealthy && garadget_rtos::web_server_is_ready()) {
                 ota_confirm_boot_if_trial();
                 otaTrial = false;
-            } else if (hasSavedWifi && !garadget_rtos::net_is_softap() && up >= 120000u) {
-                /* Trial-mode connectivity watchdog: if a new firmware build cannot bring up
-                 * Wi-Fi + HTTP within 120 s, reboot so Stage-2 bootloader rolls it back. */
-                otaTrial = false;
-                g_reboot_at_ms = up;
-                g_reboot_pending = true;
+            } else if (hasSavedWifi && !garadget_rtos::net_is_softap()) {
+                /* Smart trial-mode connectivity watchdog:
+                 * - 60 s if BCM43362 Wi-Fi radio failed to initialize (fast rollback of broken radio build)
+                 * - 300 s (5 min) if radio is healthy and waiting for an offline/rebooting router */
+                bcm_wifi_info_t wi{};
+                bcm_wifi_get_info(&wi);
+                const uint32_t trialTimeoutMs = wi.initialized ? 300000u : 60000u;
+                if (up >= trialTimeoutMs) {
+                    otaTrial = false;
+                    g_reboot_at_ms = up;
+                    g_reboot_pending = true;
+                }
             }
         }
         APP_LOCK();
