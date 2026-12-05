@@ -41,7 +41,7 @@ jobs:
           git commit -m "${TITLE}"
           git push -u origin "${BRANCH}" --force
           gh pr create \
-            --base "${{ github.ref_name }}" \
+            --base beta \
             --head "${BRANCH}" \
             --title "${TITLE}" \
             --body-file "${{ runner.temp }}/pr_body.md"

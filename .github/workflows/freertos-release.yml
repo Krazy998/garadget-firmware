@@ -2,7 +2,7 @@ name: Signed Dual-Channel Release & OTA Feed
 
 on:
   push:
-    branches: [freertos]
+    branches: [beta]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
