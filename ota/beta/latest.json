@@ -1,13 +1,13 @@
 {
-  "version": "3.4.0-beta.1",
-  "tag": "v3.4.0-beta.1",
+  "version": "4.0.1-beta.3",
+  "tag": "v4.0.1-beta.3",
   "channel": "beta",
-  "published_at": "2026-12-05T06:11:22Z",
+  "published_at": "2026-12-05T08:52:09Z",
   "published_human": "05 Dec 2026",
   "signed": "ecdsa-p256",
-  "size": 574024,
-  "sha256": "8003e64003a6c4fbc77c891d3b34dd3caf967fed652510451a2897ef11a34a4e",
+  "size": 574424,
+  "sha256": "7350fae56b58b9d6eac6d15ab4bb2d50fb396fd915f3fc4b4a0fa3c93536c4db",
   "bin_url": "https://krazy998.github.io/garadget-firmware/ota/beta/garadget-ota.bin",
-  "release_url": "https://github.com/Krazy998/garadget-firmware/releases/tag/v3.4.0-beta.1",
-  "notes": "### SECURITY\n- update README/CHANGELOG/SECURITY and replace Phase labels with Stable/Beta\n- Phase 6: ECDSA P-256 signed OTA, dual-channel updates UI, rollback & CI/CD\n- Web UI v2 (3-tab redesign) & opt-in dynamic HTTPS server (htps)\n- Phase 5A: Stage-2 swap OTA bootloader, chunked HTTPS OTA, and rollback\n- Phase 4 (FreeRTOS): mbedTLS 3.6.8 LTS HTTPS (port 443) + MQTTS (port 8883)\n\n### NEW FEATURES\n- Phase 5B: SoftAP 192.168.0.1 Wi-Fi/password provisioning & captive portal\n\n### DEPENDENCY UPDATES\n- Phase 3 (FreeRTOS): HTTP Web UI, REST API, MQTT/HA Discovery & TIM5 profiler\n- freertos: Phase 2B (WPA2-PSK join, SDPCM data plane, LwIP 2.2.1, DHCP/Static IP, DNS, SNTP)\n- freertos: Phase 0-2A (FreeRTOS V11.3.3, LittleFS, P1 HAL, BCM43362 SDIO & Wi-Fi scan)\n- bump actions/cache from 4.2.3 to 6.1.0\n- bump actions/upload-artifact from 4.6.2 to 7.0.2\n- bump actions/download-artifact from 4.3.0 to 8.0.2\n- bump softprops/action-gh-release from 2.6.2 to 3.0.4\n- bump actions/checkout from 4.2.2 to 7.0.1\n\n### OTHER CHANGES\n- Web UI: segmented Dark/Light pill toggle & live System OS Performance diagnostics\n- harden GitHub Actions workflow, group Dependabot, pin Device OS v3.3.1 commit\n"
+  "release_url": "https://github.com/Krazy998/garadget-firmware/releases/tag/v4.0.1-beta.3",
+  "notes": "### SECURITY & OTA HARDENING\n- **Prevent Stale Rollback After Aborted OTA**: Clear `has_backup` metadata in SPI2 (`0x0BE000`) immediately inside `ota_stage_begin()` before overwriting the shared SPI2 `0x000000` staging/backup slot, ensuring an interrupted upload can never leave the 1-click **Rollback** button pointing at partially written flash.\n- **Pin Online Manifest & Release URLs in Web UI**: Enforce strict origin prefixes on `bin_url` (`https://krazy998.github.io/garadget-firmware/ota/`) and `release_url` (`https://github.com/Krazy998/garadget-firmware/`) in the Software Updates UI before enabling downloads or setting external links.\n- **Eliminate `Host`-Header Open Redirect on Port 80**: When **Redirect HTTP \u2192 HTTPS** (`htpo`) is enabled, redirect strictly to the device's own LAN IP (`ns.ip`) and reject protocol-relative `//` paths instead of reflecting untrusted client `Host` headers.\n- **Relay-Busy OTA Guard & Boundary Hardening**: Reject `/api/ota/begin`, `/api/ota`, and `/api/ota/rollback` with `503 Service Unavailable` (`relay_busy`) while a door relay click sequence is active, fix monolithic `POST /api/ota` `kMaxOta` for 128-byte v2 signed headers, use overflow-safe remaining-size checks in `ota_stage_write()`, and add `*.pem`/`*.key`/`*.p12`/`*.pfx` rules to `.gitignore`.\n\n### RECENT BETA CHANGES\n- harden rollback metadata, manifest URL pinning, HTTPS redirect & relay guard (v4.0.1)\n- update README with v4.0.0 Web UI screenshots [skip ci]\n"
 }
