@@ -1,0 +1,13 @@
+{
+  "version": "3.4.0-beta.1",
+  "tag": "v3.4.0-beta.1",
+  "channel": "beta",
+  "published_at": "2026-12-05T06:11:22Z",
+  "published_human": "05 Dec 2026",
+  "signed": "ecdsa-p256",
+  "size": 574024,
+  "sha256": "8003e64003a6c4fbc77c891d3b34dd3caf967fed652510451a2897ef11a34a4e",
+  "bin_url": "https://krazy998.github.io/garadget-firmware/ota/beta/garadget-ota.bin",
+  "release_url": "https://github.com/Krazy998/garadget-firmware/releases/tag/v3.4.0-beta.1",
+  "notes": "### SECURITY\n- update README/CHANGELOG/SECURITY and replace Phase labels with Stable/Beta\n- Phase 6: ECDSA P-256 signed OTA, dual-channel updates UI, rollback & CI/CD\n- Web UI v2 (3-tab redesign) & opt-in dynamic HTTPS server (htps)\n- Phase 5A: Stage-2 swap OTA bootloader, chunked HTTPS OTA, and rollback\n- Phase 4 (FreeRTOS): mbedTLS 3.6.8 LTS HTTPS (port 443) + MQTTS (port 8883)\n\n### NEW FEATURES\n- Phase 5B: SoftAP 192.168.0.1 Wi-Fi/password provisioning & captive portal\n\n### DEPENDENCY UPDATES\n- Phase 3 (FreeRTOS): HTTP Web UI, REST API, MQTT/HA Discovery & TIM5 profiler\n- freertos: Phase 2B (WPA2-PSK join, SDPCM data plane, LwIP 2.2.1, DHCP/Static IP, DNS, SNTP)\n- freertos: Phase 0-2A (FreeRTOS V11.3.3, LittleFS, P1 HAL, BCM43362 SDIO & Wi-Fi scan)\n- bump actions/cache from 4.2.3 to 6.1.0\n- bump actions/upload-artifact from 4.6.2 to 7.0.2\n- bump actions/download-artifact from 4.3.0 to 8.0.2\n- bump softprops/action-gh-release from 2.6.2 to 3.0.4\n- bump actions/checkout from 4.2.2 to 7.0.1\n\n### OTHER CHANGES\n- Web UI: segmented Dark/Light pill toggle & live System OS Performance diagnostics\n- harden GitHub Actions workflow, group Dependabot, pin Device OS v3.3.1 commit\n"
+}
