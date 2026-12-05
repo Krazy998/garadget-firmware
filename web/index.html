@@ -873,7 +873,7 @@ async function loadConfig(){
     $('cfg-upchk').checked=(c.upchk===undefined)?true:!!c.upchk;
     $('cfg-upbeta').checked=!!c.upbeta;
     $('cfg-otaunsig').checked=!!c.otaunsig;
-    $('updCurVer').textContent='v'+(c.ver||'3.4.0');
+    $('updCurVer').textContent='v'+(c.ver||'4.0.0');
     updateChanUi();
     $('mqpwHint').textContent=c.mqpwSet?'A password is saved (leave blank to keep)':'No password set';
     $('aevBits').innerHTML=evNames.map((n,i)=>`<label class="chip"><input type="checkbox" data-bit="${i}" ${(c.aev&(1<<i))?'checked':''}> ${n}</label>`).join('');
@@ -1025,19 +1025,20 @@ function cmpVer(a,b){
   return pa.pre.localeCompare(pb.pre,undefined,{numeric:true});
 }
 function renderMarkdownSafe(md){
+  const fmt=s=>esc(s).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>');
   let html='',inList=false;
   String(md||'').split(/\r?\n/).forEach(line=>{
     const t=line.trim();
-    if(!t){if(inList){html+='</ul>';inList=false;}return;}
+    if(!t||t==='---'){if(inList){html+='</ul>';inList=false;}return;}
     if(t.startsWith('### ')||t.startsWith('## ')){
       if(inList){html+='</ul>';inList=false;}
-      html+='<h4>'+esc(t.replace(/^#+\s*/,''))+'</h4>';
+      html+='<h4>'+fmt(t.replace(/^#+\s*/,''))+'</h4>';
     }else if(t.startsWith('- ')||t.startsWith('* ')){
       if(!inList){html+='<ul>';inList=true;}
-      html+='<li>'+esc(t.slice(2))+'</li>';
+      html+='<li>'+fmt(t.slice(2))+'</li>';
     }else{
       if(inList){html+='</ul>';inList=false;}
-      html+='<p style="color:var(--fg2);margin:4px 0">'+esc(t)+'</p>';
+      html+='<p style="color:var(--fg2);margin:4px 0">'+fmt(t)+'</p>';
     }
   });
   if(inList)html+='</ul>';
@@ -1053,7 +1054,7 @@ async function loadOtaInfo(){
   try{
     const o=await api('/api/ota/info');
     otaInfo=o;
-    $('updCurVer').textContent='v'+(o.ver||curCfg.ver||'3.4.0');
+    $('updCurVer').textContent='v'+(o.ver||curCfg.ver||'4.0.0');
     $('sigBadge').textContent=(o.sigAlgo||'ECDSA P-256')+' Signed';
     $('sigBadge').title='Baked public key ID: '+(o.keyId||'?');
     if(o.hasBackup&&o.backupVer){
@@ -1095,7 +1096,7 @@ async function checkUpdates(force){
 }
 function applyManifest(m){
   latestManifest=m;
-  const cur=(otaInfo&&otaInfo.ver)||curCfg.ver||'3.4.0';
+  const cur=(otaInfo&&otaInfo.ver)||curCfg.ver||'4.0.0';
   const latest=m.version||'0.0.0';
   const newer=cmpVer(latest,cur)>0;
   $('updAvailVer').textContent='v'+latest;

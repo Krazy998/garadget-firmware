@@ -52,7 +52,11 @@ jobs:
             TAG="v${VERSION}"
             PRERELEASE="true"
           fi
-          PREV_TAG="$(git tag --sort=-v:refname | grep -v "^${TAG}$" | head -n 1 || true)"
+          if [[ "${CHANNEL}" == "stable" ]]; then
+            PREV_TAG="$(git tag --sort=-v:refname | grep -v "^${TAG}$" | grep -v -- '-beta' | head -n 1 || true)"
+          else
+            PREV_TAG="$(git tag --sort=-v:refname | grep -v "^${TAG}$" | head -n 1 || true)"
+          fi
           echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"

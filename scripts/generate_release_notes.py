@@ -10,6 +10,40 @@ import subprocess
 import sys
 
 
+def extract_changelog_section(version: str, changelog_path: str = "CHANGELOG.md") -> str:
+    """Extract curated release notes for `## [X.Y.Z]` from CHANGELOG.md if present."""
+    if not os.path.isfile(changelog_path):
+        return ""
+    base_ver = version.lstrip("v").split("-", 1)[0]
+    pattern = re.compile(rf"^##\s+\[{re.escape(base_ver)}\](?:\s|$)")
+    capturing = False
+    out = []
+    with open(changelog_path, "r", encoding="utf-8") as f:
+        for line in f:
+            if pattern.match(line):
+                capturing = True
+                continue
+            if capturing:
+                if line.startswith("## ") or line.startswith("---"):
+                    break
+                if re.match(r"^\[[^\]]+\]:\s*https?://", line):
+                    break
+                out.append(line.rstrip())
+    text = "\n".join(out).strip()
+    return (text + "\n") if text else ""
+
+
+def tag_exists(tag_name: str) -> bool:
+    try:
+        subprocess.check_output(
+            ["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag_name}"],
+            stderr=subprocess.DEVNULL,
+        )
+        return True
+    except subprocess.CalledProcessError:
+        return False
+
+
 def git_commits_since(prev_ref: str):
     rng = f"{prev_ref}..HEAD" if prev_ref else "HEAD"
     try:
@@ -70,13 +104,29 @@ def main() -> int:
     ap.add_argument("--ota-bin", required=True)
     ap.add_argument("--release-url", required=True)
     ap.add_argument("--bin-url", required=True)
+    ap.add_argument("--changelog", default="CHANGELOG.md")
     ap.add_argument("--notes-out", required=True)
     ap.add_argument("--manifest-out", required=True)
     args = ap.parse_args()
 
     commits = git_commits_since(args.prev_tag)
-    buckets = categorize(commits)
-    notes_md = format_markdown(args.version, args.channel, buckets)
+    base_ver = args.version.lstrip("v").split("-", 1)[0]
+    curated_md = extract_changelog_section(args.version, args.changelog)
+
+    if args.channel == "stable" and curated_md:
+        notes_md = curated_md
+    elif args.channel == "beta" and curated_md and not tag_exists(f"v{base_ver}"):
+        buckets = categorize(commits)
+        delta_md = format_markdown(args.version, args.channel, buckets) if commits else ""
+        notes_md = curated_md
+        if delta_md:
+            notes_md = curated_md.rstrip() + "\n\n### RECENT BETA CHANGES\n" + "\n".join(
+                f"- {re.sub(r'^(feat|fix|chore|sec|ci|docs)(\([^)]+\))?:\s*', '', c, flags=re.I)}"
+                for c in commits[:15]
+            ) + "\n"
+    else:
+        buckets = categorize(commits)
+        notes_md = format_markdown(args.version, args.channel, buckets)
 
     blob = open(args.ota_bin, "rb").read()
     sha256 = hashlib.sha256(blob).hexdigest()

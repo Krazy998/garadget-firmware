@@ -6,8 +6,8 @@ Security fixes are released on the **Stable** and **Beta** FreeRTOS firmware cha
 
 | Version | Supported |
 | --- | --- |
-| `FreeRTOS (Stable / Beta)` | :white_check_mark: Actively Supported |
-| `3.4.x` (Legacy Device OS 3.3.1) | :warning: Maintenance / Upgrade to FreeRTOS |
+| `4.x` FreeRTOS (`Stable` / `Beta`) | :white_check_mark: Actively Supported |
+| `3.4.x` (Legacy Device OS 3.3.1) | :warning: Maintenance / Upgrade to v4.0.0 FreeRTOS |
 | `< 3.4.0` / Legacy Particle Cloud | :x: Not supported |
 
 ---
@@ -20,7 +20,7 @@ Instead, use GitHub's built-in **Private Vulnerability Reporting**:
 
 1. Go to [**Report a vulnerability**](https://github.com/Krazy998/garadget-firmware/security/advisories/new) (under the repository's **Security → Advisories** tab).
 2. Include as much detail as possible:
-   - Affected firmware version & channel (e.g., `v3.4.0 FreeRTOS Stable`)
+   - Affected firmware version & channel (e.g., `v4.0.0 FreeRTOS Stable`)
    - Component affected (HTTPS/HTTP Web Server, SoftAP portal, MQTT/MQTTS client, SNTP client, ECDSA OTA verifier, Stage-2 bootloader, etc.)
    - Clear reproduction steps or proof-of-concept request/payload
    - Expected impact and any suggested fix

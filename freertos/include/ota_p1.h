@@ -65,7 +65,7 @@ typedef struct __attribute__((packed)) {
     uint32_t load_addr;      /* Must equal GARADGET_APP_BASE (0x08040000) */
     uint32_t flags;          /* Reserved (0) */
     uint8_t  sha256[32];     /* SHA-256 of raw app payload bytes [0 .. image_size) */
-    char     fw_version[8];  /* NUL-padded ASCII version string, e.g. "3.4.0" */
+    char     fw_version[8];  /* NUL-padded ASCII version string, e.g. "4.0.0" */
     uint32_t header_crc32;   /* IEEE 802.3 CRC32 over bytes [0 .. 60) */
 } garadget_ota_header_t;
 

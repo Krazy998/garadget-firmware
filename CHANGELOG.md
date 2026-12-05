@@ -6,20 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [Unreleased] — Standalone FreeRTOS V11.3.3 Rewrite
+## [4.0.0] - 2026-12-05
 
-### Added
-- **Standalone FreeRTOS V11.3.3 OS Stack**: Complete replacement of Particle Device OS 3.3.1 on Particle P1 (`STM32F205RGY6 @ 120 MHz`, `BCM43362` SDIO FullMAC Wi-Fi, `MX25L8006E` SPI2 NOR flash with power-loss-safe **LittleFS v2.11.3**, **TinyUSB 0.21.0** CDC-ACM CLI, and **LwIP 2.2.1** TCP/IP + DHCP/Static IP + DNS + SNTPv4) while preserving Particle's untouched USB DFU bootloader at `0x08000000`.
-- **TLS 1.3 HTTPS & MQTTS (`mbedTLS 3.6.8 LTS`)**:
-  - Opt-in local HTTPS web server (`port 443`, `htps` config flag) with on-demand ECDSA P-256 self-signed certificate generation in LittleFS (`/server.crt`, `/server.key`), ChaCha20-Poly1305 cipher enforcement, TLS 1.3 session tickets, and optional `Redirect HTTP -> HTTPS` (`htpo`).
-  - Encrypted MQTTS client (`port 8883`, `mqts` flag) supporting TLS 1.3/1.2, RSA-PSS broker certificates, custom `/ca.pem` Root CA upload/clear, and explicit self-signed skip-verify (`mqinsec`).
-- **Stage-2 Swap OTA Bootloader & ECDSA P-256 Signed Dual-Channel Updates**:
-  - Bare-metal 8.4 KB Stage-2 swap bootloader in Sector 5 (`0x08020000`) with power-loss-safe 5-sector swap via Sector 11 scratch, automatic 2-boot trial rollback, SPI2 SHA-256 read-back verification, and automatic DFU fallback if app vectors are invalid.
-  - 128-byte signed OTA v2 header verified on-device using **ECDSA P-256 + SHA-256** (`freertos/include/ota_pubkey.h`), 2.5 KB keep-alive chunked HTTPS/HTTP upload (`/api/ota/{begin,chunk,finish}`), versioned rollback backup metadata (`0x0BE000`), and 1-click **`Rollback to vX.Y.Z`** (`POST /api/ota/rollback`).
-  - Browser-assisted **Software Updates** card with **Stable** and **Beta** channel selection (`upbeta`), disablable daily 24h checks (`upchk`), inline safe Markdown release notes, **Verify & Install**, and offline manual `.bin` upload.
-- **SoftAP `192.168.0.1` Wi-Fi & Password Provisioning**: Native BCM43362 SoftAP (`Garadget-XXXX`), zero-thread raw-UDP DHCP server (`192.168.0.10–25`), captive-portal DNS (`* -> 192.168.0.1`), mobile setup portal, and physical M-button hold (`3–6 s` blinking blue = SoftAP, `8 s` blinking yellow = Particle DFU).
-- **Web UI v2 Redesign & Hardware Telemetry**: Clean 3-tab interface (**Dashboard**, **Settings** with 4 sub-tabs, **System** diagnostics), Dark/Light toggle, hardware `TIM5` 10 kHz per-task CPU & stack watermark profiler (`GET /api/perf`, `perf` CLI), and persistent `Last Reset` fault diagnostics (`RTC->BKP2R/BKP3R` + `RCC->CSR`).
-- **Automated CI/CD & Dependency Watcher**: Added `.github/workflows/freertos-ci.yml` (build/test/size gates), `.github/workflows/dep-watch.yml` (weekly SHA-pinned upstream FreeRTOS/mbedTLS/LwIP/LittleFS/TinyUSB/HAL PR watcher), and `.github/workflows/freertos-release.yml` (ECDSA-signed Stable & Beta releases + GitHub Pages OTA feed).
+**Major Release — Complete Rewrite from Particle Device OS to Standalone FreeRTOS V11.3.3.**
+Garadget Local Firmware v4.0.0 replaces legacy Particle Device OS 3.3.1 from the ground up with a modern, 100% local, cloud-free **FreeRTOS V11.3.3** firmware stack for Particle P1 (`STM32F205RGY6 @ 120 MHz` + `BCM43362`), while leaving Particle's factory USB DFU bootloader (`0x08000000`) completely untouched for brick-proof recovery.
+
+### MAJOR REWRITE — FREERTOS V11.3.3
+- **Standalone FreeRTOS V11.3.3 OS Stack**: Complete move away from Particle Device OS to bare-metal **FreeRTOS V11.3.3**, **STM32CubeF2 HAL**, native **BCM43362** SDIO FullMAC Wi-Fi, **LwIP 2.2.1** TCP/IP (DHCP, Static IP, DNS, SNTPv4), power-loss-safe **LittleFS v2.11.3** on external SPI2 NOR flash (`MX25L8006E`), and **TinyUSB 0.21.0** CDC-ACM serial console.
+- **Seamless Home Assistant Compatibility**: Preserves the exact lowercase Particle Device UID and MQTT Auto-Discovery topics so existing Home Assistant entities migrate cleanly with zero reconfiguration.
+
+### SECURITY & ENCRYPTION
+- **HTTPS with TLS 1.3 (`mbedTLS 3.6.8 LTS`)**: Opt-in local HTTPS web server (`port 443`) with on-demand ECDSA P-256 self-signed certificate generation in LittleFS (`/server.crt`, `/server.key`), ChaCha20-Poly1305 encryption, TLS 1.3 session tickets, and optional **Redirect HTTP → HTTPS** enforcement.
+- **MQTTS (Encrypted MQTT)**: Full TLS 1.3 / TLS 1.2 encrypted MQTT broker support (`port 8883`) with custom Root CA upload (`/ca.pem`), RSA-PSS broker certificates, and explicit opt-in self-signed broker support.
+- **Cryptographically Signed Releases (ECDSA P-256)**: Every official OTA firmware image is signed with **ECDSA P-256 + SHA-256** and verified directly on the P1 microcontroller before staging or flashing.
+
+### DUAL-BANK OTA, ROLLBACK & CHANNELS
+- **Dual-Bank Stage-2 Swap Bootloader**: Bare-metal 8.4 KB Stage-2 bootloader (`0x08020000`) with external SPI2 flash staging/backup bank, power-loss-safe sector swapping via Sector 11 scratch, SHA-256 read-back verification, and **automatic 2-boot trial rollback** if a new build fails to confirm.
+- **1-Click Rollback to Previous Version**: Previous verified firmware is preserved in SPI2 backup storage with versioned metadata (`0x0BE000`), enabling instant **`Rollback to vX.Y.Z`** from the Web UI (**System → Software Updates**).
+- **Browser-Assisted Auto Updates**: Disablable daily update checks fetched via your browser from signed GitHub Pages manifests (keeping the P1 100% air-gapped on firewalled IoT VLANs), inline **What's New** release notes drawer, **Verify & Install** over 2.5 KB keep-alive chunked HTTPS/HTTP, plus offline manual `.bin` upload.
+- **Stable & Beta Release Channels**: Switch between **Stable** and **Beta** release channels directly in the Web UI at any time.
+
+### REFINED WEB UI V2 & PROVISIONING
+- **Modern 3-Tab Web UI Redesign**: Fast ~17 KB gzipped responsive interface with Dark/Light mode organized into **Dashboard** (live door animation, reflection threshold bar, quick controls), **Settings** (Network & HTTPS, MQTT & HA, Door/Sensor/LED, Alerts & Time), and **System** (diagnostics, Software Updates, maintenance).
+- **Hardware Telemetry & Diagnostics**: Live `TIM5` 10 kHz per-task CPU & stack watermark profiler (`GET /api/perf`, `perf` CLI), heap & LittleFS stats, and persistent `Last Reset` fault diagnostics (`RTC->BKP2R/BKP3R` + `RCC->CSR`).
+- **Built-In SoftAP Provisioning (`192.168.0.1`)**: Native BCM43362 SoftAP (`Garadget-XXXX`), zero-thread raw-UDP DHCP server, captive-portal DNS, and M-button hold (`3–6 s` SoftAP setup/password recovery, `8 s` Particle USB DFU).
+
+### AUTOMATED CI/CD & RELEASE PIPELINE
+- **End-to-End Release CI/CD**: Automated GitHub Actions pipelines for native C++17 unit tests + Flash/SRAM size gates (`freertos-ci.yml`), ECDSA P-256 signed Stable & Beta releases with GitHub Pages OTA feeds (`freertos-release.yml`), and weekly SHA-pinned upstream dependency update PRs (`dep-watch.yml`).
+
+### UPGRADE NOTES
+- **Upgrading from v3.x (Particle Device OS)**: Requires a single one-time USB DFU flash of `garadget-freertos.bin` to `0x08020000` (`dfu-util -d 2b04:d008 -a 0 -s 0x08020000:leave -D garadget-freertos.bin`). All future updates happen wirelessly via **System → Software Updates**.
+- **Upgrading from v4.0.0-beta / v3.4.0-beta FreeRTOS**: Install wirelessly directly from **System → Software Updates** (switch to **Stable** channel and click **Verify & Install**).
 
 ---
 
@@ -165,6 +182,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed (vs. Legacy Garadget v1.26)
 - Eliminated `sprintf` buffer overflows, MQTT heap leaks on config reload, infinite blocking TCP socket reads, unsigned integer underflow in laser reflection math, and unverified EEPROM config loads (now CRC32-protected with 60s `ApplicationWatchdog` and boot-safe `PIN_RELAY` LOW).
 
+[4.0.0]: https://github.com/Krazy998/garadget-firmware/compare/v3.4.0...v4.0.0
 [3.4.0]: https://github.com/Krazy998/garadget-firmware/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/Krazy998/garadget-firmware/compare/v3.2.2...v3.3.0
 [3.2.2]: https://github.com/Krazy998/garadget-firmware/compare/v3.2.1...v3.2.2
