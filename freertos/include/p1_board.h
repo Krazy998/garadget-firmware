@@ -13,7 +13,10 @@ extern "C" {
  * ============================================================================ */
 
 #define P1_PLATFORM_ID               8u
-#define P1_APP_FLASH_BASE            0x08020000UL
+#ifndef P1_APP_FLASH_BASE
+#define P1_APP_FLASH_BASE            0x08040000UL
+#endif
+#define P1_BOOT_FLASH_BASE           0x08020000UL
 #define P1_HSE_HZ                    26000000UL  /* 26 MHz crystal on WM-N-BM-14 */
 #define P1_SYSCLK_HZ                 120000000UL /* PLL: 26/26 * 240 / 2 = 120 MHz */
 #define P1_USB_SDIO_RNG_HZ           48000000UL  /* PLLQ: 240 / 5 = 48 MHz */
@@ -86,6 +89,7 @@ void     p1_rgb_set(bool r, bool g, bool b);
 bool     p1_button_pressed(void);
 bool     p1_rng_read32(uint32_t* out);
 void     p1_unique_id_hex(char out[25]);
+void     p1_reset_reason_str(char* out, uint32_t cap);
 
 /* Hardware 32-bit TIM5 10 kHz counter for FreeRTOS runtime CPU profiling */
 void     p1_runtime_stats_init(void);

@@ -78,7 +78,7 @@ firmware: web
 test:
 	@mkdir -p tests/build
 	g++ -std=c++17 -Wall -Wextra -Werror -O2 \
-	  -Isrc \
+	  -Isrc -Ifreertos/include \
 	  tests/test_firmware.cpp \
 	  src/core/json_utils.cpp \
 	  src/core/timezone.cpp \

@@ -2,9 +2,11 @@
 #include "p1_board.h"
 
 #include "stm32f2xx_hal.h"
+#ifndef GARADGET_BOOTLOADER
 #include "FreeRTOS.h"
 #include "semphr.h"
 #include "task.h"
+#endif
 
 #define CMD_WREN        0x06u
 #define CMD_RDSR        0x05u
@@ -15,8 +17,10 @@
 #define SR_WIP_BIT      0x01u
 
 static SPI_HandleTypeDef s_hspi;
+#ifndef GARADGET_BOOTLOADER
 static StaticSemaphore_t s_mutex_buf;
 static SemaphoreHandle_t s_mutex = NULL;
+#endif
 static uint32_t          s_jedec_id = 0;
 static bool              s_ready = false;
 
@@ -29,15 +33,19 @@ static inline void cs_high(void) {
 }
 
 static void lock_bus(void) {
+#ifndef GARADGET_BOOTLOADER
     if (s_mutex != NULL && xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED) {
         xSemaphoreTake(s_mutex, portMAX_DELAY);
     }
+#endif
 }
 
 static void unlock_bus(void) {
+#ifndef GARADGET_BOOTLOADER
     if (s_mutex != NULL && xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED) {
         xSemaphoreGive(s_mutex);
     }
+#endif
 }
 
 static bool spi_tx(const uint8_t* data, size_t len) {
@@ -64,9 +72,11 @@ static bool wait_wip_clear(uint32_t timeout_ms) {
         if ((sr & SR_WIP_BIT) == 0u) {
             return true;
         }
+#ifndef GARADGET_BOOTLOADER
         if (xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED) {
             vTaskDelay(pdMS_TO_TICKS(1));
         }
+#endif
     }
     return false;
 }
@@ -80,9 +90,11 @@ static bool write_enable(void) {
 }
 
 bool sflash_init(void) {
+#ifndef GARADGET_BOOTLOADER
     if (s_mutex == NULL) {
         s_mutex = xSemaphoreCreateMutexStatic(&s_mutex_buf);
     }
+#endif
 
     __HAL_RCC_GPIOB_CLK_ENABLE();
     __HAL_RCC_SPI2_CLK_ENABLE();

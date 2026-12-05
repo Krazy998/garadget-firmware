@@ -39,7 +39,7 @@
 
 /* Memory pools (carefully sized for 128 KB SRAM) */
 #define MEM_ALIGNMENT                   4
-#define MEM_SIZE                        (8 * 1024)
+#define MEM_SIZE                        (6 * 1024)
 
 #define MEMP_NUM_PBUF                   12
 #define MEMP_NUM_UDP_PCB                6

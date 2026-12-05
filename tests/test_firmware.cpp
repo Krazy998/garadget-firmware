@@ -19,6 +19,7 @@
 #include "core/types.h"
 #include "net/ha_mqtt.h"
 #include "net/mqtt_client.h"
+#include "ota_p1.h"
 
 using namespace garadget;
 
@@ -1138,6 +1139,51 @@ void testHttpRequestParser() {
     assert(tlsCfg.validate());
 }
 
+void testPhase5aOtaHeaderAndVectors() {
+    static_assert(sizeof(garadget_ota_header_t) == 64, "OTA header must be 64 bytes");
+    static_assert(sizeof(garadget_ota_ctrl_t) == 64, "OTA control block must be 64 bytes");
+
+    // 1. IEEE 802.3 CRC32 standard check value ("123456789" -> 0xCBF43926)
+    assert(garadget_ota_crc32("123456789", 9) == 0xCBF43926u);
+
+    // 2. Vector table validation for 0x08040000..0x080DFFFF (640 KB app slot)
+    assert(garadget_ota_validate_vectors(0x20020000u, 0x08040185u));
+    assert(!garadget_ota_validate_vectors(0x20020004u, 0x08040185u)); // SP past 128 KB SRAM
+    assert(!garadget_ota_validate_vectors(0x2001FFFEu, 0x08040185u)); // unaligned SP
+    assert(!garadget_ota_validate_vectors(0x20020000u, 0x08040184u)); // non-Thumb reset vector
+    assert(!garadget_ota_validate_vectors(0x20020000u, 0x08020185u)); // points into Sector 5 boot
+    assert(!garadget_ota_validate_vectors(0x20020000u, 0x080E0001u)); // points into Sector 11 scratch
+
+    // 3. Valid OTA header passes; any mutation or bad size/load_addr fails
+    garadget_ota_header_t hdr{};
+    hdr.magic       = GARADGET_OTA_HDR_MAGIC;
+    hdr.header_ver  = GARADGET_OTA_HDR_VERSION;
+    hdr.header_size = sizeof(garadget_ota_header_t);
+    hdr.image_size  = 548000u;
+    hdr.load_addr   = GARADGET_APP_BASE;
+    std::memset(hdr.sha256, 0x5A, sizeof(hdr.sha256));
+    std::memcpy(hdr.fw_version, "3.4.0", 5);
+    hdr.header_crc32 = garadget_ota_crc32(&hdr, sizeof(hdr) - sizeof(uint32_t));
+    assert(garadget_ota_validate_header(&hdr));
+
+    // Corrupt 1 bit in SHA-256 -> CRC32 mismatch
+    garadget_ota_header_t bad = hdr;
+    bad.sha256[0] ^= 0x01u;
+    assert(!garadget_ota_validate_header(&bad));
+
+    // Wrong load_addr (e.g. old 0x08020000) -> rejected even with valid CRC
+    bad = hdr;
+    bad.load_addr = GARADGET_BOOT_BASE;
+    bad.header_crc32 = garadget_ota_crc32(&bad, sizeof(bad) - sizeof(uint32_t));
+    assert(!garadget_ota_validate_header(&bad));
+
+    // Oversized image (> 640 KB) -> rejected even with valid CRC
+    bad = hdr;
+    bad.image_size = GARADGET_APP_MAX_SIZE + 4u;
+    bad.header_crc32 = garadget_ota_crc32(&bad, sizeof(bad) - sizeof(uint32_t));
+    assert(!garadget_ota_validate_header(&bad));
+}
+
 } // namespace
 
 int main() {
@@ -1153,6 +1199,7 @@ int main() {
     RUN_TEST(testOtaValidator);
     RUN_TEST(testHttpSecurityAndAcl);
     RUN_TEST(testHttpRequestParser);
+    RUN_TEST(testPhase5aOtaHeaderAndVectors);
     std::printf("All %d test suites passed!\n", gTestsRun);
     return 0;
 }

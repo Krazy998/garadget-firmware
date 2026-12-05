@@ -20,11 +20,18 @@ OBJCOPY      := $(TOOLCHAIN)/arm-none-eabi-objcopy
 SIZE         := $(TOOLCHAIN)/arm-none-eabi-size
 
 BUILD_DIR    := build
-TARGET_ELF   := $(BUILD_DIR)/garadget-freertos.elf
-TARGET_RAW   := $(BUILD_DIR)/garadget-freertos.raw.bin
+BOOT_ELF     := $(BUILD_DIR)/garadget-boot.elf
+BOOT_RAW     := $(BUILD_DIR)/garadget-boot.raw.bin
+BOOT_BIN     := $(BUILD_DIR)/garadget-boot.bin
+BOOT_MAP     := $(BUILD_DIR)/garadget-boot.map
+BOOT_LD      := boot/stm32f205_p1_boot.ld
+
+TARGET_ELF   := $(BUILD_DIR)/garadget-app.elf
+TARGET_RAW   := $(BUILD_DIR)/garadget-app.raw.bin
+TARGET_OTA   := $(BUILD_DIR)/garadget-ota.bin
 TARGET_BIN   := $(BUILD_DIR)/garadget-freertos.bin
-TARGET_MAP   := $(BUILD_DIR)/garadget-freertos.map
-LINKER_LD    := linker/stm32f205_p1_dfu.ld
+TARGET_MAP   := $(BUILD_DIR)/garadget-app.map
+LINKER_LD    := linker/stm32f205_p1_app.ld
 
 CPU_FLAGS    := -mcpu=cortex-m3 -mthumb -mfloat-abi=soft
 DEFS         := -DSTM32F205xx -DUSE_HAL_DRIVER -DHSE_VALUE=26000000U \
@@ -57,9 +64,37 @@ ASFLAGS      := $(CPU_FLAGS) -g
 LDFLAGS      := $(CPU_FLAGS) -T$(LINKER_LD) -Wl,--gc-sections \
                 -Wl,-Map=$(TARGET_MAP) --specs=nano.specs --specs=nosys.specs
 
-# Application sources (strict -Werror)
-APP_C_SRCS   := \
+# Bare-metal Stage-2 OTA Swap Bootloader (Sector 5 @ 0x08020000, no FreeRTOS)
+BOOT_DEFS    := -DSTM32F205xx -DUSE_HAL_DRIVER -DHSE_VALUE=26000000U \
+                -DGARADGET_BOOTLOADER -DP1_APP_FLASH_BASE=0x08020000UL
+BOOT_INCS    := -Iinclude -I$(CMSIS_CORE)/Include -I$(CMSIS_F2)/Include -I$(HAL_F2)/Inc
+BOOT_CFLAGS  := $(CPU_FLAGS) $(BOOT_DEFS) $(BOOT_INCS) -Os -g \
+                -ffunction-sections -fdata-sections -Wall -Wextra -std=gnu11
+BOOT_LDFLAGS := $(CPU_FLAGS) -T$(BOOT_LD) -Wl,--gc-sections \
+                -Wl,-Map=$(BOOT_MAP) --specs=nano.specs --specs=nosys.specs
+
+BOOT_APP_SRCS := \
+    boot/boot_main.c \
     src/module_info.c \
+    src/sflash_p1.c
+
+BOOT_VENDOR_SRCS := \
+    $(CMSIS_F2)/Source/Templates/system_stm32f2xx.c \
+    $(HAL_F2)/Src/stm32f2xx_hal.c \
+    $(HAL_F2)/Src/stm32f2xx_hal_cortex.c \
+    $(HAL_F2)/Src/stm32f2xx_hal_flash.c \
+    $(HAL_F2)/Src/stm32f2xx_hal_flash_ex.c \
+    $(HAL_F2)/Src/stm32f2xx_hal_gpio.c \
+    $(HAL_F2)/Src/stm32f2xx_hal_pwr.c \
+    $(HAL_F2)/Src/stm32f2xx_hal_rcc.c \
+    $(HAL_F2)/Src/stm32f2xx_hal_spi.c
+
+BOOT_OBJS := $(BUILD_DIR)/boot/startup_stm32f205xx.o \
+             $(patsubst %.c,$(BUILD_DIR)/boot/app/%.o,$(BOOT_APP_SRCS)) \
+             $(patsubst $(DEPS_DIR)/%.c,$(BUILD_DIR)/boot/vendor/%.o,$(BOOT_VENDOR_SRCS))
+
+# Application sources (strict -Werror, linked at 0x08040000)
+APP_C_SRCS   := \
     src/system_p1.c \
     src/sflash_p1.c \
     src/usb_descriptors.c \
@@ -74,6 +109,7 @@ GEN_C_SRCS   := \
 
 APP_CXX_SRCS := \
     src/fs_p1.cpp \
+    src/ota_p1.cpp \
     src/hal_p1_door.cpp \
     src/net/net_p1.cpp \
     src/net/tls_p1.cpp \
@@ -236,9 +272,9 @@ CORE_OBJS    := $(patsubst $(ROOT_DIR)/src/%.cpp,$(BUILD_DIR)/core/%.o,$(CORE_CX
 VENDOR_OBJS  := $(BUILD_DIR)/vendor/startup_stm32f205xx.o \
                 $(patsubst $(DEPS_DIR)/%.c,$(BUILD_DIR)/vendor/%.o,$(VENDOR_C_SRCS))
 
-.PHONY: all deps clean backup-dct flash-dfu
+.PHONY: all deps clean backup-dct flash-dfu ota
 
-all: $(TARGET_BIN)
+all: $(TARGET_BIN) $(TARGET_OTA)
 
 deps:
 	"$(ROOT_DIR)/scripts/setup-freertos-deps.sh"
@@ -246,10 +282,36 @@ deps:
 $(GEN_DIR)/bcm43362_fw.c $(GEN_DIR)/bcm43362_nvram.c: scripts/extract-bcm43362-assets.py
 	python3 scripts/extract-bcm43362-assets.py "$(ROOT_DIR)" "$(GEN_DIR)"
 
-$(TARGET_BIN): $(TARGET_ELF) scripts/pack-p1-mono.py
+# Stage-2 OTA Swap Bootloader (Sector 5, packed with Particle CRC32)
+$(BOOT_BIN): $(BOOT_ELF) scripts/pack-p1-mono.py
+	"$(OBJCOPY)" -O binary "$(BOOT_ELF)" "$(BOOT_RAW)"
+	python3 scripts/pack-p1-mono.py "$(BOOT_RAW)" "$(BOOT_BIN)"
+	"$(SIZE)" "$(BOOT_ELF)"
+
+$(BOOT_ELF): $(BOOT_OBJS) $(BOOT_LD)
+	@mkdir -p "$(dir $@)"
+	"$(CC)" $(BOOT_LDFLAGS) -o "$@" $(BOOT_OBJS)
+
+$(BUILD_DIR)/boot/startup_stm32f205xx.o: $(STARTUP_ASM)
+	@mkdir -p "$(dir $@)"
+	"$(CC)" $(ASFLAGS) -c "$<" -o "$@"
+
+$(BUILD_DIR)/boot/app/%.o: %.c
+	@mkdir -p "$(dir $@)"
+	"$(CC)" $(BOOT_CFLAGS) -Werror -c "$<" -o "$@"
+
+$(BUILD_DIR)/boot/vendor/%.o: $(DEPS_DIR)/%.c
+	@mkdir -p "$(dir $@)"
+	"$(CC)" $(BOOT_CFLAGS) -Wno-unused-parameter -c "$<" -o "$@"
+
+# Combined USB DFU image (boot + app) & wireless HTTPS OTA package (garadget-ota.bin)
+$(TARGET_BIN): $(BOOT_BIN) $(TARGET_ELF) scripts/pack-p1-ota.py $(ROOT_DIR)/src/version.h
 	"$(OBJCOPY)" -O binary "$(TARGET_ELF)" "$(TARGET_RAW)"
-	python3 scripts/pack-p1-mono.py "$(TARGET_RAW)" "$(TARGET_BIN)"
+	python3 scripts/pack-p1-ota.py "$(BOOT_BIN)" "$(TARGET_RAW)" "$(ROOT_DIR)/src/version.h" "$(TARGET_OTA)" "$(TARGET_BIN)"
 	"$(SIZE)" "$(TARGET_ELF)"
+
+$(TARGET_OTA): $(TARGET_BIN)
+	@test -f "$(TARGET_OTA)"
 
 $(TARGET_ELF): $(APP_OBJS) $(GEN_OBJS) $(CORE_OBJS) $(VENDOR_OBJS) $(LINKER_LD)
 	@mkdir -p "$(dir $@)"
@@ -307,6 +369,18 @@ backup-dct:
 
 flash-dfu: $(TARGET_BIN)
 	dfu-util -d 2b04:d008 -a 0 -s 0x08020000:leave -D "$(TARGET_BIN)"
+
+ifeq ($(filter ota,$(MAKECMDGOALS)),ota)
+  ifeq ($(and $(strip $(HOST)),$(strip $(PASS))),)
+    $(error Usage: make -C freertos ota HOST=<ip> PASS=<admin-pass>)
+  endif
+  export GARADGET_OTA_PASS := $(PASS)
+endif
+
+ota: $(TARGET_OTA)
+	@test -n "$(HOST)" -a -n "$$GARADGET_OTA_PASS" || (echo "Usage: make -C freertos ota HOST=<ip> PASS=<admin-pass>" && exit 1)
+	@echo "==> Streaming $(TARGET_OTA) over HTTPS to https://$(HOST)/api/ota/* ..."
+	@python3 scripts/ota-upload.py "$(HOST)" "$(TARGET_OTA)"
 
 clean:
 	rm -rf "$(BUILD_DIR)"

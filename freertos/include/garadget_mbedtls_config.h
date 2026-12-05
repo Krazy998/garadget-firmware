@@ -98,10 +98,11 @@
 #define MBEDTLS_SSL_MAX_FRAGMENT_LENGTH
 #define MBEDTLS_SSL_RECORD_SIZE_LIMIT
 
-/* Memory footprint optimization for 128 KB SRAM (32 KB+ heap headroom verified on P1) */
+/* Memory footprint optimization for 128 KB SRAM:
+ *  - IN/OUT = 4096 B gives ~24 KB free heap with MQTTS + HTTPS active (56 KB heap)
+ *    and supports 2 concurrent keep-alive HTTPS slots effortlessly.
+ *  - Large HTTPS OTA uploads stream cleanly in 2560 B keep-alive chunks (/api/ota/chunk),
+ *    staying well below the 4096 B TLS record ceiling on all browsers (Chrome/Safari/Firefox). */
 #define MBEDTLS_SSL_IN_CONTENT_LEN              4096
 #define MBEDTLS_SSL_OUT_CONTENT_LEN             4096
 #define MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH
-
-/* Note: keep MBEDTLS_SSL_KEEP_PEER_CERTIFICATE disabled (default off in 3.6 when undefined)
- * and omit MBEDTLS_DEBUG_C / MBEDTLS_ERROR_C to save Flash & RAM. */

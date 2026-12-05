@@ -338,9 +338,9 @@ nav button.active{color:#fff;background:var(--accent)}
     <div class="card">
       <h2>Firmware Update (Local OTA)</h2>
       <div class="field">
-        <label>Firmware Binary (.bin for Particle P1 / Device OS 3.3.1)</label>
+        <label>Firmware Binary (<code>garadget-ota.bin</code>, up to 640 KB)</label>
         <input type="file" id="otaFile" accept=".bin" style="padding:8px;border:1px dashed var(--border);border-radius:9px;background:var(--card2);color:var(--fg);width:100%">
-        <small>Validates P1 header &amp; CRC32 in OTA staging flash before rebooting. Safe against bad uploads.</small>
+        <small>Streams over HTTPS/HTTP into SPI2 staging flash, verifies SHA-256 read-back, and swaps via Stage-2 bootloader with automatic rollback.</small>
       </div>
       <div id="otaProgWrap" style="display:none;margin:10px 0">
         <div class="meter-head"><span id="otaStage">Uploading...</span><strong id="otaPct">0%</strong></div>
@@ -383,6 +383,7 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let authToken=sessionStorage.getItem('g_auth')||'';
 let curCfg={};
+let otaBusy=false;
 const modes=['Laser','Switch NO','Switch NC'];
 
 function toast(msg,err){
@@ -454,7 +455,7 @@ function updateDoorGraphic(st){
 }
 
 async function pollStatus(){
-  if($('authModal').style.display==='flex'||$('setupModal').style.display==='flex'||!authToken)return;
+  if(otaBusy||$('authModal').style.display==='flex'||$('setupModal').style.display==='flex'||!authToken)return;
   try{
     const s=await api('/api/status');
     updateDoorGraphic(s.status);
@@ -730,52 +731,63 @@ async function sysAction(action){
   catch(e){toast('Action failed',true);}
 }
 
-function uploadOta(){
+async function uploadOta(){
   const inp=$('otaFile');
   if(!inp.files||!inp.files.length){toast('Select a .bin file first',true);return;}
   const file=inp.files[0];
-  if(file.size<64||file.size>131072){toast('Invalid file size (must be 64B - 128KB)',true);return;}
-  if(!confirm('Upload and flash '+file.name+' ('+Math.round(file.size/1024)+' KB)? Device will reboot.'))return;
+  if(file.size<320||file.size>655424){toast('Invalid file size (must be 320 B - 640 KB)',true);return;}
+  if(!confirm('Upload and flash '+file.name+' ('+Math.round(file.size/1024)+' KB)? Device will reboot and swap firmware.'))return;
 
-  const btn=$('otaBtn');btn.disabled=true;
+  const btn=$('otaBtn');btn.disabled=true;otaBusy=true;
   $('otaProgWrap').style.display='block';
-  $('otaStage').textContent='Uploading firmware...';
+  $('otaStage').textContent='Validating OTA header...';
   $('otaPct').textContent='0%';
   $('otaBar').style.width='0%';
 
-  const xhr=new XMLHttpRequest();
-  xhr.open('POST','/api/ota',true);
-  xhr.setRequestHeader('Content-Type','application/octet-stream');
-  if(authToken)xhr.setRequestHeader('X-Auth-Token',authToken);
-  xhr.upload.onprogress=e=>{
-    if(e.lengthComputable){
-      const p=Math.round((e.loaded/e.total)*100);
-      $('otaPct').textContent=p+'%';$('otaBar').style.width=p+'%';
-      if(p>=100)$('otaStage').textContent='Validating CRC32 & preparing flash...';
-    }
+  const hdrs={'Content-Type':'application/octet-stream'};
+  if(authToken)hdrs['X-Auth-Token']=authToken;
+
+  const postBin=async(path,buf)=>{
+    const r=await fetch(path,{method:'POST',headers:hdrs,body:buf});
+    if(r.status===428){$('setupModal').style.display='flex';throw new Error('Password setup required');}
+    if(r.status===401){authToken='';sessionStorage.removeItem('g_auth');$('authModal').style.display='flex';throw new Error('Unauthorized');}
+    let j={};try{j=await r.json();}catch(e){}
+    if(!r.ok||!j.ok)throw new Error(j.error||('HTTP '+r.status));
+    return j;
   };
-  xhr.onload=()=>{
-    if(xhr.status===428){$('setupModal').style.display='flex';btn.disabled=false;return;}
-    if(xhr.status===401){authToken='';sessionStorage.removeItem('g_auth');$('authModal').style.display='flex';btn.disabled=false;return;}
-    let res={};try{res=JSON.parse(xhr.responseText);}catch(e){}
-    if(xhr.status===200&&res.ok){
-      $('otaStage').textContent='Flashing & rebooting... waiting for device';
-      $('otaPct').textContent='100%';$('otaBar').style.width='100%';
-      toast('Upload verified! Rebooting to apply firmware...');
-      let tries=0;
-      const wait=setInterval(async()=>{
-        tries++;
-        try{await api('/api/status');clearInterval(wait);toast('Device back online!');setTimeout(()=>location.reload(),600);}
-        catch(e){if(tries>30){clearInterval(wait);btn.disabled=false;$('otaStage').textContent='Reload page manually once LED stabilizes';}}
-      },2000);
-    }else{
-      btn.disabled=false;
-      $('otaStage').textContent='Update rejected: '+(res.error||('HTTP '+xhr.status));
-      toast('OTA failed: '+(res.error||xhr.status),true);
+
+  try{
+    const buf=await file.arrayBuffer();
+    const total=buf.byteLength-64;
+    await postBin('/api/ota/begin',buf.slice(0,64));
+
+    const chunkSz=2560;
+    $('otaStage').textContent='Streaming to SPI2 staging flash...';
+    for(let off=0;off<total;off+=chunkSz){
+      const end=Math.min(off+chunkSz,total);
+      await postBin('/api/ota/chunk',buf.slice(64+off,64+end));
+      const p=Math.round((end/total)*100);
+      $('otaPct').textContent=p+'%';
+      $('otaBar').style.width=p+'%';
     }
-  };
-  xhr.onerror=()=>{btn.disabled=false;$('otaStage').textContent='Network error during upload';toast('Upload error',true);};
-  xhr.send(file);
+
+    $('otaStage').textContent='Verifying SHA-256 read-back & arming swap...';
+    await postBin('/api/ota/finish',new Uint8Array(0));
+
+    $('otaStage').textContent='Swapping firmware & rebooting... waiting for device';
+    $('otaPct').textContent='100%';$('otaBar').style.width='100%';
+    toast('Upload verified! Rebooting to apply firmware...');
+    let tries=0;
+    const wait=setInterval(async()=>{
+      tries++;
+      try{await api('/api/status');clearInterval(wait);otaBusy=false;toast('Device back online!');setTimeout(()=>location.reload(),600);}
+      catch(e){if(tries>45){clearInterval(wait);otaBusy=false;btn.disabled=false;$('otaStage').textContent='Reload page manually once LED stabilizes';}}
+    },2000);
+  }catch(e){
+    otaBusy=false;btn.disabled=false;
+    $('otaStage').textContent='Update failed: '+(e.message||'network error');
+    toast('OTA failed: '+(e.message||'network error'),true);
+  }
 }
 
 async function loadAll(){if(await loadConfig())await pollStatus();}

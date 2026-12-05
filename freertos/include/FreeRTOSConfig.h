@@ -42,14 +42,14 @@ uint32_t p1_runtime_stats_counter(void);
 /* Memory allocation: support both static (preferred for core tasks) and dynamic (heap_4) */
 #define configSUPPORT_STATIC_ALLOCATION         1
 #define configSUPPORT_DYNAMIC_ALLOCATION        1
-#define configTOTAL_HEAP_SIZE                   ( ( size_t ) ( 48 * 1024 ) )
+#define configTOTAL_HEAP_SIZE                   ( ( size_t ) ( 56 * 1024 ) )
 #define configAPPLICATION_ALLOCATED_HEAP        0
 
 /* Hooks & runtime safety diagnostics */
 #define configUSE_IDLE_HOOK                     0
 #define configUSE_TICK_HOOK                     0
 #define configCHECK_FOR_STACK_OVERFLOW          2
-#define configUSE_MALLOC_FAILED_HOOK            1
+#define configUSE_MALLOC_FAILED_HOOK            0
 #define configUSE_DAEMON_TASK_STARTUP_HOOK      0
 #define configUSE_TRACE_FACILITY                1
 #define configGENERATE_RUN_TIME_STATS           1

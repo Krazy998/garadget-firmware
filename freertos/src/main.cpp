@@ -12,6 +12,7 @@
  */
 
 #include "p1_board.h"
+#include "ota_p1.h"
 #include "sflash_p1.h"
 #include "fs_p1.h"
 #include "hal_p1_door.h"
@@ -112,7 +113,7 @@ StaticTask_t g_door_tcb;
 StackType_t  g_door_stack[512];
 
 StaticTask_t g_usb_tcb;
-StackType_t  g_usb_stack[768];
+StackType_t  g_usb_stack[576];
 
 StaticTask_t g_btn_tcb;
 StackType_t  g_btn_stack[128];
@@ -252,6 +253,9 @@ void on_system_action(const char* action, void* ctx) {
         }
         APP_UNLOCK();
         garadget_rtos::net_wifi_forget();
+    } else if (std::strcmp(action, "ota-reboot") == 0) {
+        g_reboot_at_ms = now_ms() + 1200u;
+        g_reboot_pending = true;
     } else if (std::strcmp(action, "reboot") == 0) {
         g_reboot_at_ms = now_ms() + 400u;
         g_reboot_pending = true;
@@ -314,11 +318,12 @@ void update_status_led(uint32_t tick_idx, garadget::DoorStatus status, uint8_t s
 
 void print_help() {
     cdc_write(
-        "\r\nGaradget P1 — FreeRTOS Phase 4 Console\r\n"
+        "\r\nGaradget P1 — FreeRTOS Phase 5A Console\r\n"
         "Commands:\r\n"
         "  help                          Show this help\r\n"
         "  info                          Kernel, clocks, UID, heap, stacks, flash & Wi-Fi\r\n"
         "  perf                          Live per-task CPU %, stack HWM & heap telemetry\r\n"
+        "  ota                           Show Stage-2 OTA bootloader state & staging info\r\n"
         "  wifi info | scan | init       Inspect BCM43362 radio or scan 2.4 GHz networks\r\n"
         "  wifi join <ssid> [password]   Join Wi-Fi network & save credentials to LittleFS\r\n"
         "  wifi forget                   Disconnect & clear saved Wi-Fi credentials\r\n"
@@ -350,17 +355,22 @@ void print_info() {
 
     garadget_rtos::TlsInfo ti{};
     garadget_rtos::tls_get_info(&ti);
+    garadget_ota_ctrl_t otaCtrl{};
+    const bool hasOtaCtrl = ota_read_ctrl(&otaCtrl);
+    char rstStr[40];
+    p1_reset_reason_str(rstStr, sizeof(rstStr));
 
-    auto* buf = static_cast<char*>(pvPortMalloc(900));
+    auto* buf = static_cast<char*>(pvPortMalloc(1024));
     if (!buf) {
         return;
     }
     std::snprintf(
-        buf, 900,
-        "\r\n=== Garadget P1 (FreeRTOS Phase 4) ===\r\n"
+        buf, 1024,
+        "\r\n=== Garadget P1 (FreeRTOS Phase 5A) ===\r\n"
         "Firmware     : Garadget Local %s (FreeRTOS %s + LwIP 2.2.1 + mbedTLS 3.6.8)\r\n"
-        "MCU          : STM32F205RGY6 @ %lu Hz (26 MHz HSE)\r\n"
-        "Flash Base   : 0x%08lX (Particle DFU preserved at 0x08000000)\r\n"
+        "MCU          : STM32F205RGY6 @ %lu Hz (26 MHz HSE) | Last Reset: %s\r\n"
+        "Flash Base   : 0x%08lX (Stage-2 OTA @ 0x%08lX, Particle DFU @ 0x08000000)\r\n"
+        "OTA State    : %s (trials=%u, staged=%lu B)\r\n"
         "Device UID   : %s\r\n"
         "SPI2 Flash   : %s (JEDEC=0x%06lX)\r\n"
         "LittleFS     : %s (%lu / %lu blocks used, cfg=%s)\r\n"
@@ -372,7 +382,12 @@ void print_info() {
         garadget::kFirmwareVersion,
         tskKERNEL_VERSION_NUMBER,
         static_cast<unsigned long>(SystemCoreClock),
+        rstStr,
         static_cast<unsigned long>(P1_APP_FLASH_BASE),
+        static_cast<unsigned long>(P1_BOOT_FLASH_BASE),
+        hasOtaCtrl ? ota_state_str(otaCtrl.state) : "idle (fresh)",
+        hasOtaCtrl ? static_cast<unsigned>(otaCtrl.trial_boots) : 0u,
+        hasOtaCtrl ? static_cast<unsigned long>(otaCtrl.image_size) : 0ul,
         uid,
         sflash_is_ready() ? "OK" : "ERROR",
         static_cast<unsigned long>(sflash_jedec_id()),
@@ -485,6 +500,44 @@ void handle_command(const char* cmd) {
         print_info();
     } else if (std::strcmp(cmd, "perf") == 0 || std::strcmp(cmd, "top") == 0) {
         print_perf();
+    } else if (std::strcmp(cmd, "ota") == 0) {
+        garadget_ota_ctrl_t ctrl{};
+        const bool ok = ota_read_ctrl(&ctrl);
+        char buf[384];
+        if (!ok) {
+            std::snprintf(buf, sizeof(buf),
+                          "OTA State    : idle (no OTA control block written yet)\r\n"
+                          "Slots        : Boot=0x%08lX (128 KB) | App=0x%08lX (640 KB) | SPI2=0x%06lX (640 KB)\r\n",
+                          static_cast<unsigned long>(GARADGET_BOOT_BASE),
+                          static_cast<unsigned long>(GARADGET_APP_BASE),
+                          static_cast<unsigned long>(GARADGET_OTA_SPI_BASE));
+        } else {
+            char shaHex[65];
+            static const char kHex[] = "0123456789abcdef";
+            for (int i = 0; i < 32; ++i) {
+                shaHex[i * 2]     = kHex[(ctrl.sha256[i] >> 4) & 0x0Fu];
+                shaHex[i * 2 + 1] = kHex[ctrl.sha256[i] & 0x0Fu];
+            }
+            shaHex[64] = '\0';
+            char ver[9] = {};
+            std::memcpy(ver, ctrl.fw_version, 8);
+            std::snprintf(buf, sizeof(buf),
+                          "OTA State    : %s (trial_boots=%u/%u)\r\n"
+                          "Last Image   : v%s | size=%lu B (backup=%lu B)\r\n"
+                          "SHA-256      : %s\r\n"
+                          "Slots        : Boot=0x%08lX (128 KB) | App=0x%08lX (640 KB) | SPI2=0x%06lX (640 KB)\r\n",
+                          ota_state_str(ctrl.state),
+                          static_cast<unsigned>(ctrl.trial_boots),
+                          static_cast<unsigned>(GARADGET_OTA_MAX_TRIAL_BOOTS),
+                          ver[0] ? ver : "-",
+                          static_cast<unsigned long>(ctrl.image_size),
+                          static_cast<unsigned long>(ctrl.backup_size),
+                          shaHex,
+                          static_cast<unsigned long>(GARADGET_BOOT_BASE),
+                          static_cast<unsigned long>(GARADGET_APP_BASE),
+                          static_cast<unsigned long>(GARADGET_OTA_SPI_BASE));
+        }
+        cdc_write(buf);
     } else if (std::strcmp(cmd, "wifi info") == 0 || std::strcmp(cmd, "wifi") == 0) {
         bcm_wifi_info_t wi;
         bcm_wifi_get_info(&wi);
@@ -953,7 +1006,12 @@ void door_task(void* arg) {
     APP_UNLOCK();
 
     uint32_t tick_idx = 0;
+    bool otaConfirmed = false;
     for (;;) {
+        if (!otaConfirmed && now_ms() >= 5000u) {
+            ota_confirm_boot_if_trial();
+            otaConfirmed = true;
+        }
         APP_LOCK();
         const uint32_t t = now_ms();
         g_door.tick(t);

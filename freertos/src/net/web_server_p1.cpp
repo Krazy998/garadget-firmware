@@ -1,6 +1,7 @@
 #include "web_server_p1.h"
 #include "fs_p1.h"
 #include "net_p1.h"
+#include "ota_p1.h"
 #include "p1_board.h"
 #include "tls_p1.h"
 
@@ -349,10 +350,237 @@ bool handle_client(HttpConn& conn, bool isHttps) {
         }
     }
 
+    if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/ota/begin") == 0) {
+        const size_t cl = g_req_parser.contentLength();
+        constexpr size_t kHdrSize = sizeof(garadget_ota_header_t);
+        if (cl != kHdrSize) {
+            conn.keepAlive = false;
+            const char* err = "{\"ok\":false,\"error\":\"invalid_ota_header_size\"}";
+            send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
+            return false;
+        }
+        garadget_ota_header_t hdr{};
+        uint8_t* hdrBytes = reinterpret_cast<uint8_t*>(&hdr);
+        size_t hdrGot = 0;
+        if (leftoverLen > 0u) {
+            const size_t take = (leftoverLen < kHdrSize) ? leftoverLen : kHdrSize;
+            std::memcpy(hdrBytes, leftover, take);
+            hdrGot = take;
+        }
+        const uint32_t dl = tick_ms() + 4000u;
+        while (hdrGot < kHdrSize && static_cast<int32_t>(dl - tick_ms()) > 0) {
+            const int n = conn_recv(conn, hdrBytes + hdrGot, kHdrSize - hdrGot);
+            if (n <= 0) break;
+            hdrGot += static_cast<size_t>(n);
+        }
+        if (hdrGot != kHdrSize || !garadget_ota_validate_header(&hdr)) {
+            conn.keepAlive = false;
+            const char* err = "{\"ok\":false,\"error\":\"invalid_ota_header\"}";
+            send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
+            return false;
+        }
+        if (!ota_stage_begin(&hdr)) {
+            conn.keepAlive = false;
+            const char* err = "{\"ok\":false,\"error\":\"ota_stage_init_failed\"}";
+            send_text_response(conn, 500, "Internal Server Error", "application/json", err, std::strlen(err));
+            return false;
+        }
+        const char* ok = "{\"ok\":true}";
+        send_text_response(conn, 200, "OK", "application/json", ok, std::strlen(ok));
+        return conn.keepAlive;
+    }
+
+    if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/ota/chunk") == 0) {
+        const size_t cl = g_req_parser.contentLength();
+        if (cl == 0u || cl > 3072u) {
+            conn.keepAlive = false;
+            ota_stage_abort();
+            const char* err = "{\"ok\":false,\"error\":\"invalid_chunk_size\"}";
+            send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
+            return false;
+        }
+        size_t loPos = 0;
+        size_t remaining = cl;
+        uint8_t* streamBuf = reinterpret_cast<uint8_t*>(g_resp_buf);
+        constexpr size_t kPiece = 1024u;
+        const uint32_t dl = tick_ms() + 8000u;
+        bool ok = true;
+        while (remaining > 0u) {
+            const size_t want = (remaining > kPiece) ? kPiece : remaining;
+            int n = 0;
+            if (loPos < leftoverLen) {
+                const size_t avail = leftoverLen - loPos;
+                const size_t take = (avail < want) ? avail : want;
+                std::memcpy(streamBuf, leftover + loPos, take);
+                loPos += take;
+                n = static_cast<int>(take);
+            } else if (static_cast<int32_t>(dl - tick_ms()) <= 0) {
+                n = -1;
+            } else {
+                n = conn_recv(conn, streamBuf, want);
+            }
+            if (n <= 0 || !ota_stage_write(streamBuf, static_cast<size_t>(n))) {
+                ok = false;
+                break;
+            }
+            remaining -= static_cast<size_t>(n);
+        }
+        if (!ok) {
+            conn.keepAlive = false;
+            ota_stage_abort();
+            const char* err = "{\"ok\":false,\"error\":\"chunk_write_failed\"}";
+            send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
+            return false;
+        }
+        const char* resp = "{\"ok\":true}";
+        send_text_response(conn, 200, "OK", "application/json", resp, std::strlen(resp));
+        return conn.keepAlive;
+    }
+
+    if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/ota/finish") == 0) {
+        conn.keepAlive = false;
+        char finErr[32] = {};
+        if (!ota_stage_finish(finErr, sizeof(finErr))) {
+            char errJson[96];
+            std::snprintf(errJson, sizeof(errJson), "{\"ok\":false,\"error\":\"%s\"}",
+                          finErr[0] ? finErr : "ota_verify_failed");
+            send_text_response(conn, 400, "Bad Request", "application/json", errJson, std::strlen(errJson));
+            return false;
+        }
+        garadget_ota_ctrl_t ctrl{};
+        const bool hasCtrl = ota_read_ctrl(&ctrl);
+        char verClean[9] = {};
+        if (hasCtrl) std::memcpy(verClean, ctrl.fw_version, 8);
+        garadget::JsonWriter w(g_resp_buf, sizeof(g_resp_buf));
+        w.beginObject();
+        w.keyBool("ok", true);
+        w.keyUInt("size", hasCtrl ? ctrl.image_size : 0u);
+        w.keyString("ver", verClean);
+        w.keyBool("rebooting", true);
+        w.endObject();
+        send_text_response(conn, 200, "OK", "application/json", w.c_str(), w.length());
+        if (g_ctx.onSystemAction) {
+            g_ctx.onSystemAction("ota-reboot", g_ctx.hookCtx);
+        }
+        return false;
+    }
+
     if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/ota") == 0) {
         conn.keepAlive = false;
-        const char* err = "{\"ok\":false,\"error\":\"ota_not_enabled_yet\"}";
-        send_text_response(conn, 501, "Not Implemented", "application/json", err, std::strlen(err));
+        const size_t cl = g_req_parser.contentLength();
+        constexpr size_t kHdrSize = sizeof(garadget_ota_header_t);
+        constexpr size_t kMinOta  = kHdrSize + 256u;
+        constexpr size_t kMaxOta  = kHdrSize + GARADGET_APP_MAX_SIZE;
+
+        if (cl < kMinOta || cl > kMaxOta) {
+            const char* err = "{\"ok\":false,\"error\":\"invalid_ota_size\"}";
+            send_text_response(conn, 413, "Payload Too Large", "application/json", err, std::strlen(err));
+            return false;
+        }
+
+        /* Honor Expect: 100-continue (sent by curl for uploads > 1 KB) */
+        size_t expLen = 0;
+        const char* expHdr = garadget::findHttpHeaderValue(reqBuf, hdrLen, "expect", &expLen);
+        if (expHdr && expLen >= 12u) {
+            const char* cont = "HTTP/1.1 100 Continue\r\n\r\n";
+            send_all(conn, cont, std::strlen(cont));
+        }
+
+        /* Helper to read bytes seamlessly from leftover[] first, then socket/TLS */
+        size_t loPos = 0;
+        const uint32_t otaDeadline = tick_ms() + 90000u;
+        auto read_stream = [&](uint8_t* dst, size_t want) -> int {
+            if (loPos < leftoverLen) {
+                const size_t avail = leftoverLen - loPos;
+                const size_t take  = (avail < want) ? avail : want;
+                std::memcpy(dst, leftover + loPos, take);
+                loPos += take;
+                return static_cast<int>(take);
+            }
+            if (static_cast<int32_t>(otaDeadline - tick_ms()) <= 0) {
+                return -1;
+            }
+            return conn_recv(conn, dst, want);
+        };
+
+        /* 1. Read and validate 64-byte garadget_ota_header_t */
+        garadget_ota_header_t hdr{};
+        uint8_t* hdrBytes = reinterpret_cast<uint8_t*>(&hdr);
+        size_t hdrGot = 0;
+        while (hdrGot < kHdrSize) {
+            const int n = read_stream(hdrBytes + hdrGot, kHdrSize - hdrGot);
+            if (n <= 0) break;
+            hdrGot += static_cast<size_t>(n);
+        }
+        if (hdrGot != kHdrSize ||
+            !garadget_ota_validate_header(&hdr) ||
+            (hdr.image_size + kHdrSize) != cl) {
+            const char* err = "{\"ok\":false,\"error\":\"invalid_ota_header\"}";
+            send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
+            return false;
+        }
+
+        if (!ota_stage_begin(&hdr)) {
+            const char* err = "{\"ok\":false,\"error\":\"ota_stage_init_failed\"}";
+            send_text_response(conn, 500, "Internal Server Error", "application/json", err, std::strlen(err));
+            return false;
+        }
+
+        /* 2. Stream raw firmware payload into SPI2 staging flash (reusing g_resp_buf as 1 KB rx buffer) */
+        uint8_t* streamBuf = reinterpret_cast<uint8_t*>(g_resp_buf);
+        constexpr size_t kStreamChunk = 1024u;
+        size_t remaining = hdr.image_size;
+        bool streamOk = true;
+        const char* streamErr = "ota_stream_error";
+
+        while (remaining > 0u) {
+            const size_t want = (remaining > kStreamChunk) ? kStreamChunk : remaining;
+            const int n = read_stream(streamBuf, want);
+            if (n <= 0) {
+                streamOk = false;
+                streamErr = "upload_interrupted";
+                break;
+            }
+            if (!ota_stage_write(streamBuf, static_cast<size_t>(n))) {
+                streamOk = false;
+                streamErr = "invalid_image_or_flash_err";
+                break;
+            }
+            remaining -= static_cast<size_t>(n);
+        }
+
+        if (!streamOk) {
+            ota_stage_abort();
+            char errJson[96];
+            std::snprintf(errJson, sizeof(errJson), "{\"ok\":false,\"error\":\"%s\"}", streamErr);
+            send_text_response(conn, 400, "Bad Request", "application/json", errJson, std::strlen(errJson));
+            return false;
+        }
+
+        /* 3. Verify streaming SHA-256 + full SPI2 read-back SHA-256 & arm Stage-2 swap */
+        char finErr[32] = {};
+        if (!ota_stage_finish(finErr, sizeof(finErr))) {
+            char errJson[96];
+            std::snprintf(errJson, sizeof(errJson), "{\"ok\":false,\"error\":\"%s\"}",
+                          finErr[0] ? finErr : "ota_verify_failed");
+            send_text_response(conn, 400, "Bad Request", "application/json", errJson, std::strlen(errJson));
+            return false;
+        }
+
+        char verClean[9] = {};
+        std::memcpy(verClean, hdr.fw_version, 8);
+        garadget::JsonWriter w(g_resp_buf, sizeof(g_resp_buf));
+        w.beginObject();
+        w.keyBool("ok", true);
+        w.keyUInt("size", hdr.image_size);
+        w.keyString("ver", verClean);
+        w.keyBool("rebooting", true);
+        w.endObject();
+        send_text_response(conn, 200, "OK", "application/json", w.c_str(), w.length());
+
+        if (g_ctx.onSystemAction) {
+            g_ctx.onSystemAction("ota-reboot", g_ctx.hookCtx);
+        }
         return false;
     }
 
@@ -664,6 +892,8 @@ struct HttpsSlot {
     uint32_t             lastActivityMs = 0;
 };
 
+/* Two concurrent keep-alive HTTPS slots fit comfortably in 56 KB FreeRTOS heap
+ * alongside MQTTS when using 4 KB TLS buffers (~24 KB free with 1 slot, ~13 KB with 2). */
 constexpr int      kHttpsSlots         = 2;
 constexpr uint32_t kHttpsIdleTimeoutMs = 20000u;
 

@@ -6,6 +6,19 @@
 #include "tusb.h"
 
 #include <stddef.h>
+#include <stdio.h>
+
+#define P1_FAULT_TAG_ASSERT      0xFA010000u
+#define P1_FAULT_TAG_STACK       0xFA020000u
+#define P1_FAULT_TAG_HARDFAULT   0xFA030000u
+#define P1_FAULT_TAG_MEMMANAGE   0xFA040000u
+#define P1_FAULT_TAG_BUSFAULT    0xFA050000u
+#define P1_FAULT_TAG_USAGEFAULT  0xFA060000u
+#define P1_FAULT_TAG_MASK        0xFFFF0000u
+
+static uint32_t s_reset_csr = 0;
+static uint32_t s_last_fault_code = 0;
+static uint32_t s_last_fault_info = 0;
 
 static RNG_HandleTypeDef s_hrng;
 static TIM_HandleTypeDef s_htim2;
@@ -66,10 +79,21 @@ void p1_laser_force_off(void) {
 }
 
 void p1_early_safety_init(void) {
-    /* Ensure interrupts vector to our firmware at 0x08020000 */
+    /* Ensure interrupts vector to our firmware at 0x08040000 */
     SCB->VTOR = P1_APP_FLASH_BASE;
     p1_iwdg_feed();
     dwt_init();
+
+    /* Capture hardware reset flags + any persisted software fault code from previous boot */
+    s_reset_csr = RCC->CSR;
+    RCC->CSR |= RCC_CSR_RMVF;
+    __HAL_RCC_PWR_CLK_ENABLE();
+    HAL_PWR_EnableBkUpAccess();
+    s_last_fault_code = RTC->BKP2R;
+    s_last_fault_info = RTC->BKP3R;
+    RTC->BKP2R = 0u;
+    RTC->BKP3R = 0u;
+    HAL_PWR_DisableBkUpAccess();
 
     /* Force Relay (PB4 / NJTRST) and Laser (PB5) to push-pull LOW immediately */
     __HAL_RCC_GPIOB_CLK_ENABLE();
@@ -363,37 +387,72 @@ void OTG_FS_IRQHandler(void) {
     tud_int_handler(0);
 }
 
-void p1_assert_failed(const char* file, int line) {
-    (void)file;
-    (void)line;
+void p1_reset_reason_str(char* out, uint32_t cap) {
+    if (!out || cap == 0u) return;
+    const uint32_t tag = s_last_fault_code & P1_FAULT_TAG_MASK;
+    if (tag == P1_FAULT_TAG_ASSERT) {
+        snprintf(out, cap, "ASSERT (line=%lu)", (unsigned long)s_last_fault_info);
+    } else if (tag == P1_FAULT_TAG_STACK) {
+        snprintf(out, cap, "STACK_OVERFLOW (0x%08lX)", (unsigned long)s_last_fault_info);
+    } else if (tag == P1_FAULT_TAG_HARDFAULT) {
+        snprintf(out, cap, "HARDFAULT (CFSR=0x%08lX)", (unsigned long)s_last_fault_info);
+    } else if (tag == P1_FAULT_TAG_MEMMANAGE) {
+        snprintf(out, cap, "MEMMANAGE (CFSR=0x%08lX)", (unsigned long)s_last_fault_info);
+    } else if (tag == P1_FAULT_TAG_BUSFAULT) {
+        snprintf(out, cap, "BUSFAULT (CFSR=0x%08lX)", (unsigned long)s_last_fault_info);
+    } else if (tag == P1_FAULT_TAG_USAGEFAULT) {
+        snprintf(out, cap, "USAGEFAULT (CFSR=0x%08lX)", (unsigned long)s_last_fault_info);
+    } else if (s_reset_csr & RCC_CSR_IWDGRSTF) {
+        snprintf(out, cap, "IWDG_WATCHDOG");
+    } else if (s_reset_csr & RCC_CSR_SFTRSTF) {
+        snprintf(out, cap, "SW_RESET");
+    } else if (s_reset_csr & RCC_CSR_PORRSTF) {
+        snprintf(out, cap, "POWER_ON");
+    } else if (s_reset_csr & RCC_CSR_BORRSTF) {
+        snprintf(out, cap, "BROWNOUT");
+    } else if (s_reset_csr & RCC_CSR_PINRSTF) {
+        snprintf(out, cap, "PIN_RESET");
+    } else {
+        snprintf(out, cap, "OTHER (CSR=0x%08lX)", (unsigned long)s_reset_csr);
+    }
+}
+
+static void record_fault_and_reset(uint32_t tag, uint32_t info) {
     p1_relay_force_off();
     p1_laser_force_off();
     p1_rgb_set(true, false, false); /* Solid red before reset */
     __disable_irq();
+    __HAL_RCC_PWR_CLK_ENABLE();
+    HAL_PWR_EnableBkUpAccess();
+    RTC->BKP2R = tag;
+    RTC->BKP3R = info;
+    HAL_PWR_DisableBkUpAccess();
     NVIC_SystemReset();
     for (;;) {}
+}
+
+void p1_assert_failed(const char* file, int line) {
+    (void)file;
+    record_fault_and_reset(P1_FAULT_TAG_ASSERT, (uint32_t)line);
 }
 
 void HardFault_Handler(void) {
-    p1_relay_force_off();
-    p1_laser_force_off();
-    p1_rgb_set(true, false, false);
-    NVIC_SystemReset();
-    for (;;) {}
+    record_fault_and_reset(P1_FAULT_TAG_HARDFAULT, SCB->CFSR);
 }
 
-void MemManage_Handler(void) { HardFault_Handler(); }
-void BusFault_Handler(void)  { HardFault_Handler(); }
-void UsageFault_Handler(void){ HardFault_Handler(); }
+void MemManage_Handler(void) { record_fault_and_reset(P1_FAULT_TAG_MEMMANAGE, SCB->CFSR); }
+void BusFault_Handler(void)  { record_fault_and_reset(P1_FAULT_TAG_BUSFAULT, SCB->CFSR); }
+void UsageFault_Handler(void){ record_fault_and_reset(P1_FAULT_TAG_USAGEFAULT, SCB->CFSR); }
 
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char* pcTaskName) {
     (void)xTask;
-    (void)pcTaskName;
-    p1_assert_failed("stack_overflow", 0);
-}
-
-void vApplicationMallocFailedHook(void) {
-    p1_assert_failed("malloc_failed", 0);
+    uint32_t tag = 0;
+    if (pcTaskName != NULL) {
+        for (int i = 0; i < 4 && pcTaskName[i] != '\0'; ++i) {
+            tag = (tag << 8) | (uint8_t)pcTaskName[i];
+        }
+    }
+    record_fault_and_reset(P1_FAULT_TAG_STACK, tag);
 }
 
 /* FreeRTOS static memory for Idle & Timer tasks */
