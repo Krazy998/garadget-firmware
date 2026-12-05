@@ -40,7 +40,9 @@
 
 namespace {
 
-constexpr uint32_t kMButtonDfuHoldMs = 3000;
+constexpr uint32_t kMButtonSoftApHoldMs = 3000;
+constexpr uint32_t kMButtonDfuWarnMs    = 6000;
+constexpr uint32_t kMButtonDfuHoldMs    = 8000;
 
 enum class LedOverride : uint8_t {
     Auto,
@@ -68,6 +70,8 @@ volatile bool g_mqtt_status_pub_pending = false;
 volatile bool g_mqtt_alert_pub_pending  = false;
 volatile bool g_reboot_pending          = false;
 volatile uint32_t g_reboot_at_ms        = 0;
+volatile bool g_softap_enter_pending    = false;
+volatile uint32_t g_softap_enter_at_ms  = 0;
 
 char     g_pending_alert_json[160] = {};
 
@@ -113,7 +117,7 @@ StaticTask_t g_door_tcb;
 StackType_t  g_door_stack[512];
 
 StaticTask_t g_usb_tcb;
-StackType_t  g_usb_stack[576];
+StackType_t  g_usb_stack[704];
 
 StaticTask_t g_btn_tcb;
 StackType_t  g_btn_stack[128];
@@ -244,7 +248,8 @@ void on_system_action(const char* action, void* ctx) {
     } else if (std::strcmp(action, "ha-rediscover") == 0) {
         g_mqtt_rediscover_pending = true;
     } else if (std::strcmp(action, "wifi-setup") == 0) {
-        /* SoftAP provisioning arrives in Phase 5; keep link intact for now */
+        g_softap_enter_at_ms = now_ms() + 400u;
+        g_softap_enter_pending = true;
     } else if (std::strcmp(action, "clear-wifi") == 0) {
         APP_LOCK();
         if (g_cfg_mgr.data().ipMode != 0) {
@@ -252,7 +257,9 @@ void on_system_action(const char* action, void* ctx) {
             g_cfg_mgr.save(g_fs_storage);
         }
         APP_UNLOCK();
-        garadget_rtos::net_wifi_forget();
+        garadget_rtos::fs_wifi_clear();
+        g_softap_enter_at_ms = now_ms() + 400u;
+        g_softap_enter_pending = true;
     } else if (std::strcmp(action, "ota-reboot") == 0) {
         g_reboot_at_ms = now_ms() + 1200u;
         g_reboot_pending = true;
@@ -278,6 +285,14 @@ uint8_t scale_bright(uint8_t base, uint8_t pct) {
 void update_status_led(uint32_t tick_idx, garadget::DoorStatus status, uint8_t stealth, uint8_t bright) {
     if (g_led_override == LedOverride::Manual) {
         p1_rgb_set_pwm(g_manual_r, g_manual_g, g_manual_b);
+        return;
+    }
+    if (garadget_rtos::net_is_softap()) {
+        /* Classic pulsing deep blue cue while SoftAP setup portal (192.168.0.1) is active */
+        const uint32_t phase = tick_idx % 20u;
+        const uint8_t b = (phase < 10u) ? static_cast<uint8_t>(25u + phase * 23u)
+                                        : static_cast<uint8_t>(25u + (19u - phase) * 23u);
+        p1_rgb_set_pwm(0, 0, b);
         return;
     }
     if (stealth != 0 || bright == 0) {
@@ -318,7 +333,7 @@ void update_status_led(uint32_t tick_idx, garadget::DoorStatus status, uint8_t s
 
 void print_help() {
     cdc_write(
-        "\r\nGaradget P1 — FreeRTOS Phase 5A Console\r\n"
+        "\r\nGaradget P1 — FreeRTOS Phase 5B Console\r\n"
         "Commands:\r\n"
         "  help                          Show this help\r\n"
         "  info                          Kernel, clocks, UID, heap, stacks, flash & Wi-Fi\r\n"
@@ -326,6 +341,7 @@ void print_help() {
         "  ota                           Show Stage-2 OTA bootloader state & staging info\r\n"
         "  wifi info | scan | init       Inspect BCM43362 radio or scan 2.4 GHz networks\r\n"
         "  wifi join <ssid> [password]   Join Wi-Fi network & save credentials to LittleFS\r\n"
+        "  wifi ap [stop]                Start/stop SoftAP setup portal (192.168.0.1)\r\n"
         "  wifi forget                   Disconnect & clear saved Wi-Fi credentials\r\n"
         "  net                           Show LwIP 2.2 IP, gateway, DNS, RSSI & SNTP time\r\n"
         "  mqtt                          Show MQTT/MQTTS broker, state, CONNACK & TLS status\r\n"
@@ -366,7 +382,7 @@ void print_info() {
     }
     std::snprintf(
         buf, 1024,
-        "\r\n=== Garadget P1 (FreeRTOS Phase 5A) ===\r\n"
+        "\r\n=== Garadget P1 (FreeRTOS Phase 5B) ===\r\n"
         "Firmware     : Garadget Local %s (FreeRTOS %s + LwIP 2.2.1 + mbedTLS 3.6.8)\r\n"
         "MCU          : STM32F205RGY6 @ %lu Hz (26 MHz HSE) | Last Reset: %s\r\n"
         "Flash Base   : 0x%08lX (Stage-2 OTA @ 0x%08lX, Particle DFU @ 0x08000000)\r\n"
@@ -375,7 +391,7 @@ void print_info() {
         "SPI2 Flash   : %s (JEDEC=0x%06lX)\r\n"
         "LittleFS     : %s (%lu / %lu blocks used, cfg=%s)\r\n"
         "Wi-Fi / IP   : %s (stage=%s SSID=%.32s IP=%s MAC=%s)\r\n"
-        "Web / TLS    : https://%s/ (pass=%s, TLS=%s, CA=%s) | MQTT=%s\r\n"
+        "Web / TLS    : %s://%s/ (pass=%s, TLS=%s, CA=%s) | MQTT=%s\r\n"
         "Uptime       : %lu ms\r\n"
         "Heap Free    : %u B (min ever: %u B)\r\n"
         "Stack HWM    : wdg=%u, door=%u, usb=%u, btn=%u, wifi=%u, mqtt=%u words\r\n\r\n",
@@ -395,11 +411,12 @@ void print_info() {
         static_cast<unsigned long>(usedBlocks),
         static_cast<unsigned long>(totalBlocks),
         g_config_loaded_from_fs ? "loaded" : "defaults",
-        ns.linkUp ? "CONNECTED" : (ns.radioReady ? "READY" : "NOT_READY"),
+        ns.apMode ? "SOFTAP" : (ns.linkUp ? "CONNECTED" : (ns.radioReady ? "READY" : "NOT_READY")),
         wi.last_stage,
         ns.ssid[0] ? ns.ssid : "-",
         ns.ip,
         ns.mac,
+        ns.apMode ? "http" : "https",
         ns.ip,
         g_cfg_mgr.hasAdminPassword() ? "set" : "UNSET (use 'set apass <8+>')",
         ti.serverCertLoaded ? "ready" : "off",
@@ -617,6 +634,28 @@ void handle_command(const char* cmd) {
             }
             cdc_write("Associated, still waiting for DHCP lease (run 'net' to check).\r\n");
         }
+    } else if (std::strcmp(cmd, "wifi ap") == 0) {
+        cdc_write("Starting SoftAP setup mode (scanning 2.4 GHz first)...\r\n");
+        if (garadget_rtos::net_softap_start()) {
+            char apSsid[33];
+            garadget_rtos::net_softap_ssid(apSsid);
+            char buf[128];
+            std::snprintf(buf, sizeof(buf), "SoftAP READY: SSID='%s' (open) -> http://192.168.0.1/\r\n", apSsid);
+            cdc_write(buf);
+        } else {
+            bcm_wifi_info_t wi;
+            bcm_wifi_get_info(&wi);
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "SoftAP FAILED (stage=%s)\r\n", wi.last_stage);
+            cdc_write(buf);
+        }
+    } else if (std::strcmp(cmd, "wifi ap stop") == 0) {
+        garadget::DeviceConfig cfgCopy{};
+        APP_LOCK();
+        cfgCopy = g_cfg_mgr.data();
+        APP_UNLOCK();
+        garadget_rtos::net_softap_stop(cfgCopy);
+        cdc_write("SoftAP stopped; resuming STA mode.\r\n");
     } else if (std::strcmp(cmd, "wifi forget") == 0) {
         garadget_rtos::net_wifi_forget();
         cdc_write("Disconnected and cleared /wifi.bin\r\n");
@@ -1107,11 +1146,21 @@ void button_task(void* arg) {
         if (p1_button_pressed()) {
             hold_ms += 50;
             const bool on = ((hold_ms / 150) % 2) == 0;
-            p1_rgb_set_pwm(on ? 255 : 0, on ? 220 : 0, 0); /* Yellow DFU cue */
+            if (hold_ms >= kMButtonDfuWarnMs) {
+                p1_rgb_set_pwm(on ? 255 : 0, on ? 220 : 0, 0); /* Yellow DFU cue */
+            } else if (hold_ms >= kMButtonSoftApHoldMs) {
+                p1_rgb_set_pwm(0, 0, on ? 255 : 0); /* Blue SoftAP setup cue */
+            } else {
+                p1_rgb_set_pwm(0, on ? 120 : 0, on ? 255 : 0); /* Cyan pre-hold feedback */
+            }
             if (hold_ms >= kMButtonDfuHoldMs) {
                 p1_enter_dfu();
             }
         } else {
+            if (hold_ms >= kMButtonSoftApHoldMs && hold_ms < kMButtonDfuWarnMs) {
+                g_softap_enter_at_ms = now_ms();
+                g_softap_enter_pending = true;
+            }
             hold_ms = 0;
         }
         vTaskDelay(pdMS_TO_TICKS(50));
@@ -1131,6 +1180,10 @@ void wifi_task(void* arg) {
     garadget_rtos::net_init(cfgCopy);
 
     for (;;) {
+        if (g_softap_enter_pending && static_cast<int32_t>(now_ms() - g_softap_enter_at_ms) >= 0) {
+            g_softap_enter_pending = false;
+            garadget_rtos::net_softap_start();
+        }
         /* Never take APP_LOCK() here so SDIO RX polling cannot stall behind MQTT/HTTP/LittleFS */
         garadget_rtos::net_poll(cfgCopy);
         vTaskDelay(pdMS_TO_TICKS(2));

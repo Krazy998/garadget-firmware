@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "bcm43362_wifi.h"
 #include "core/config.h"
 
 namespace garadget_rtos {
@@ -10,6 +11,7 @@ namespace garadget_rtos {
 struct NetStatus {
     bool     radioReady;
     bool     linkUp;
+    bool     apMode;
     bool     hasIp;
     bool     staticIpMode;
     bool     timeSynced;
@@ -47,6 +49,13 @@ bool net_apply_ip_config(const garadget::DeviceConfig& cfg);
 bool net_wifi_join(const char* ssid, const char* pass, bool save_creds,
                    const garadget::DeviceConfig& cfg);
 void net_wifi_forget();
+
+/* SoftAP 192.168.0.1 Wi-Fi & Admin Password setup mode */
+bool   net_softap_start();
+void   net_softap_stop(const garadget::DeviceConfig& cfg);
+bool   net_is_softap();
+void   net_softap_ssid(char out[33]);
+size_t net_softap_get_scan(bcm_scan_result_t* out, size_t maxOut, bool rescan);
 
 /* Thread-safe DNS resolution using LwIP 2.2.1. */
 bool net_dns_resolve(const char* host, char ip_out[16]);

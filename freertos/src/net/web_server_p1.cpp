@@ -3,6 +3,7 @@
 #include "net_p1.h"
 #include "ota_p1.h"
 #include "p1_board.h"
+#include "softap_portal_html.h"
 #include "tls_p1.h"
 
 #include "core/http_request.h"
@@ -49,8 +50,9 @@ uint32_t tick_ms() {
     return static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
 }
 
-int conn_recv(HttpConn& conn, void* buf, size_t len) {
+int conn_recv(HttpConn& conn, void* buf, size_t len, uint32_t maxWaitMs = 1200u) {
     if (conn.ssl) {
+        const uint32_t start = tick_ms();
         for (;;) {
             p1_iwdg_feed();
             const int n = mbedtls_ssl_read(conn.ssl, static_cast<unsigned char*>(buf), len);
@@ -58,6 +60,9 @@ int conn_recv(HttpConn& conn, void* buf, size_t len) {
                 continue;
             }
             if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE) {
+                if ((tick_ms() - start) >= maxWaitMs) {
+                    return -1;
+                }
                 vTaskDelay(pdMS_TO_TICKS(2));
                 continue;
             }
@@ -288,6 +293,144 @@ bool handle_client(HttpConn& conn, bool isHttps) {
             (chdr[4] == 'e' || chdr[4] == 'E')) {
             conn.keepAlive = false;
         }
+    }
+
+    /* SoftAP Wi-Fi & Admin Password Setup Mode (192.168.0.1) */
+    if (net_is_softap()) {
+        conn.keepAlive = false;
+        if (std::strcmp(method, "GET") == 0 &&
+            (std::strcmp(path, "/") == 0 || std::strcmp(path, "/index.html") == 0)) {
+            send_text_response(conn, 200, "OK", "text/html; charset=utf-8",
+                               kSoftApPortalHtml, sizeof(kSoftApPortalHtml) - 1u);
+            return false;
+        }
+        if (std::strcmp(method, "GET") == 0 &&
+            (std::strcmp(path, "/api/softap/scan") == 0 || std::strcmp(path, "/api/softap/rescan") == 0)) {
+            const bool rescan = (std::strcmp(path, "/api/softap/rescan") == 0);
+            constexpr size_t kMaxAps = 12u;
+            auto* aps = static_cast<bcm_scan_result_t*>(pvPortMalloc(sizeof(bcm_scan_result_t) * kMaxAps));
+            size_t count = 0;
+            if (aps) {
+                count = net_softap_get_scan(aps, kMaxAps, rescan);
+            }
+
+            char apSsid[33];
+            net_softap_ssid(apSsid);
+            WifiCredentials saved{};
+            const bool hasSaved = fs_wifi_load(&saved);
+
+            xSemaphoreTakeRecursive(g_ctx.appMutex, portMAX_DELAY);
+            const bool hasPass = g_ctx.config->hasAdminPassword();
+            xSemaphoreGiveRecursive(g_ctx.appMutex);
+
+            garadget::JsonWriter w(g_resp_buf, sizeof(g_resp_buf));
+            w.beginObject();
+            w.keyString("apSsid", apSsid);
+            w.keyString("id", g_ctx.wifi->deviceId());
+            w.keyString("ver", garadget::kFirmwareVersion);
+            w.keyBool("hasPass", hasPass);
+            w.keyString("savedSsid", hasSaved ? saved.ssid : "");
+            w.keyArray("aps");
+            for (size_t i = 0; i < count; ++i) {
+                if (aps[i].ssid[0] == '\0') continue;
+                w.beginObject();
+                w.keyString("s", aps[i].ssid);
+                w.keyInt("r", aps[i].rssi);
+                w.keyString("sec", bcm_security_str(aps[i].security));
+                w.keyUInt("ch", aps[i].channel);
+                w.endObject();
+            }
+            w.endArray();
+            w.endObject();
+            if (aps) vPortFree(aps);
+            send_text_response(conn, 200, "OK", "application/json", w.c_str(), w.length());
+            return false;
+        }
+        if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/softap/configure") == 0) {
+            struct SoftApCfg {
+                char ssid[33]  = {};
+                char pass[65]  = {};
+                char apass[33] = {};
+            } sc;
+            auto cb = [](const char* k, const char* v, bool, void* u) -> bool {
+                auto* s = static_cast<SoftApCfg*>(u);
+                if (std::strcmp(k, "ssid") == 0)       std::snprintf(s->ssid, sizeof(s->ssid), "%s", v);
+                else if (std::strcmp(k, "pass") == 0)  std::snprintf(s->pass, sizeof(s->pass), "%s", v);
+                else if (std::strcmp(k, "apass") == 0) std::snprintf(s->apass, sizeof(s->apass), "%s", v);
+                return true;
+            };
+            garadget::parseFlatJsonObject(body, bodyLen, cb, &sc);
+
+            WifiCredentials existing{};
+            const bool hasExistingWifi = fs_wifi_load(&existing);
+            const size_t ssidLen = std::strlen(sc.ssid);
+            const size_t passLen = std::strlen(sc.pass);
+            const size_t apassLen = std::strlen(sc.apass);
+
+            if (ssidLen == 0u && !hasExistingWifi) {
+                const char* err = "{\"ok\":false,\"error\":\"ssid_required\"}";
+                send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
+                return false;
+            }
+            if (ssidLen > 0u && passLen > 0u && (passLen < 8u || passLen > 63u)) {
+                const char* err = "{\"ok\":false,\"error\":\"invalid_wifi_pass\"}";
+                send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
+                return false;
+            }
+
+            xSemaphoreTakeRecursive(g_ctx.appMutex, portMAX_DELAY);
+            const bool hadPass = g_ctx.config->hasAdminPassword();
+            int passRes = 0;
+            if (apassLen > 0u) {
+                passRes = g_ctx.config->setParam("apass", sc.apass, garadget::ConfigScope::Full);
+                if (passRes > 0) {
+                    g_ctx.config->save(*g_ctx.storage);
+                }
+            }
+            xSemaphoreGiveRecursive(g_ctx.appMutex);
+
+            if (apassLen == 0u && !hadPass) {
+                const char* err = "{\"ok\":false,\"error\":\"admin_pass_required\"}";
+                send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
+                return false;
+            }
+            if (passRes < 0) {
+                const char* err = "{\"ok\":false,\"error\":\"invalid_admin_pass\"}";
+                send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
+                return false;
+            }
+            if (ssidLen > 0u) {
+                if (!fs_wifi_save(sc.ssid, sc.pass)) {
+                    const char* err = "{\"ok\":false,\"error\":\"wifi_save_failed\"}";
+                    send_text_response(conn, 500, "Internal Server Error", "application/json", err, std::strlen(err));
+                    return false;
+                }
+            }
+
+            const char* resp = "{\"ok\":true,\"rebooting\":true}";
+            send_text_response(conn, 200, "OK", "application/json", resp, std::strlen(resp));
+            if (g_ctx.onSystemAction) {
+                g_ctx.onSystemAction("ota-reboot", g_ctx.hookCtx);
+            }
+            return false;
+        }
+        if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/softap/exit") == 0) {
+            const char* resp = "{\"ok\":true,\"rebooting\":true}";
+            send_text_response(conn, 200, "OK", "application/json", resp, std::strlen(resp));
+            if (g_ctx.onSystemAction) {
+                g_ctx.onSystemAction("ota-reboot", g_ctx.hookCtx);
+            }
+            return false;
+        }
+        /* Captive-portal probe redirect for iOS/Android/Windows/macOS */
+        const char* redir =
+            "HTTP/1.1 302 Found\r\n"
+            "Location: http://192.168.0.1/\r\n"
+            "Cache-Control: no-store\r\n"
+            "Content-Length: 0\r\n"
+            "Connection: close\r\n\r\n";
+        send_all(conn, redir, std::strlen(redir));
+        return false;
     }
 
     /* Optional HTTPS-only redirect on port 80 when htpo flag is enabled */
@@ -968,6 +1111,15 @@ bool open_https_slot(HttpsSlot& slot, int clientSock) {
     }
 
     tls_note_https_session(slot.ssl, hsMs);
+
+    /* Post-handshake: switch to short 250 ms socket recv timeout without 3 s BIO block
+     * so speculative/idle browser sockets never stall http_srv. */
+    struct timeval rtv{};
+    rtv.tv_sec  = 0;
+    rtv.tv_usec = 250000;
+    lwip_setsockopt(slot.sock, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof(rtv));
+    mbedtls_ssl_set_bio(slot.ssl, &slot.sock, tls_bio_send, tls_bio_recv, nullptr);
+
     slot.lastActivityMs = tick_ms();
     return true;
 }
@@ -995,7 +1147,7 @@ int bind_listen_socket(uint16_t port) {
 
 void http_server_task(void* arg) {
     (void)arg;
-    while (!g_ctx.wifi || !g_ctx.wifi->isReady()) {
+    while (!g_ctx.wifi || (!g_ctx.wifi->isReady() && !net_is_softap())) {
         vTaskDelay(pdMS_TO_TICKS(200));
     }
 

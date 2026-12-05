@@ -2,6 +2,7 @@
 #include "bcm43362_wifi.h"
 #include "fs_p1.h"
 #include "p1_board.h"
+#include "softap_srv_p1.h"
 
 #include "lwip/api.h"
 #include "lwip/dhcp.h"
@@ -35,7 +36,13 @@ bool         g_lwip_started = false;
 bool         g_netif_added  = false;
 bool         g_dhcp_active  = false;
 bool         g_static_mode  = false;
+bool         g_softap_mode  = false;
+char         g_softap_ssid[33] = {};
 char         g_hostname[32] = "garadget";
+
+constexpr size_t kMaxCachedAps = 12u;
+bcm_scan_result_t g_cached_aps[kMaxCachedAps];
+size_t            g_cached_ap_count = 0;
 
 /* Track last applied IP configuration so unrelated config saves never reset DHCP */
 bool         g_ip_cfg_applied    = false;
@@ -115,7 +122,7 @@ void tcpip_link_up_cb(void* arg) {
     (void)arg;
     if (!g_netif_added) return;
     netif_set_link_up(&g_netif);
-    if (!g_static_mode && !g_dhcp_active) {
+    if (!g_softap_mode && !g_static_mode && !g_dhcp_active) {
         dhcp_start(&g_netif);
         g_dhcp_active = true;
     }
@@ -248,11 +255,13 @@ bool net_init(const garadget::DeviceConfig& cfg) {
 
     net_apply_ip_config(cfg);
 
-    /* Auto-connect if Wi-Fi credentials were saved in LittleFS */
+    /* Auto-connect if Wi-Fi credentials were saved in LittleFS; otherwise start SoftAP setup */
     WifiCredentials creds{};
     if (fs_wifi_load(&creds)) {
         bcm_wifi_join(creds.ssid, creds.pass, 12000);
         g_last_reconn_ms = tick_ms();
+    } else {
+        net_softap_start();
     }
 
     return true;
@@ -262,6 +271,10 @@ void net_poll(const garadget::DeviceConfig& cfg) {
     (void)cfg;
     /* Drain all pending SDIO F2 RX frames promptly */
     while (bcm_wifi_poll() > 0) {}
+
+    if (g_softap_mode) {
+        return;
+    }
 
     const uint32_t now = tick_ms();
     bcm_wifi_info_t wi;
@@ -304,7 +317,7 @@ void net_request_sntp_sync() {
 }
 
 void net_sntp_tick(const garadget::DeviceConfig& cfg) {
-    if (!has_valid_ip() || cfg.ntpServer[0] == '\0') {
+    if (g_softap_mode || !has_valid_ip() || cfg.ntpServer[0] == '\0') {
         return;
     }
     const uint32_t now = tick_ms();
@@ -340,6 +353,101 @@ bool net_wifi_join(const char* ssid, const char* pass, bool save_creds,
 void net_wifi_forget() {
     fs_wifi_clear();
     bcm_wifi_disconnect();
+}
+
+bool net_softap_start() {
+    if (!g_netif_added) {
+        return false;
+    }
+    if (g_softap_mode) {
+        return true;
+    }
+
+    /* Pre-scan 2.4 GHz networks while still in STA mode so the setup dropdown is populated immediately */
+    const int found = bcm_wifi_scan(g_cached_aps, kMaxCachedAps, 2500);
+    g_cached_ap_count = (found > 0) ? static_cast<size_t>(found) : 0u;
+
+    /* Build unique SSID: Garadget-XXXX (last 4 hex chars of Device UID, uppercase) */
+    char uid[25];
+    p1_unique_id_hex(uid);
+    char suffix[5];
+    for (int i = 0; i < 4; ++i) {
+        char c = uid[20 + i];
+        if (c >= 'a' && c <= 'f') c = static_cast<char>(c - 'a' + 'A');
+        suffix[i] = c;
+    }
+    suffix[4] = '\0';
+    std::snprintf(g_softap_ssid, sizeof(g_softap_ssid), "Garadget-%s", suffix);
+
+    LOCK_TCPIP_CORE();
+    if (g_dhcp_active) {
+        dhcp_stop(&g_netif);
+        g_dhcp_active = false;
+    }
+    g_softap_mode = true;
+    ip4_addr_t ip, mask, gw;
+    IP4_ADDR(&ip,   192, 168, 0, 1);
+    IP4_ADDR(&mask, 255, 255, 255, 0);
+    IP4_ADDR(&gw,   192, 168, 0, 1);
+    netif_set_addr(&g_netif, &ip, &mask, &gw);
+    UNLOCK_TCPIP_CORE();
+
+    if (!bcm_wifi_start_ap(g_softap_ssid, 6u)) {
+        g_softap_mode = false;
+        return false;
+    }
+
+    LOCK_TCPIP_CORE();
+    netif_set_link_up(&g_netif);
+    UNLOCK_TCPIP_CORE();
+
+    softap_srv_start(&g_netif);
+    return true;
+}
+
+void net_softap_stop(const garadget::DeviceConfig& cfg) {
+    if (!g_softap_mode) {
+        return;
+    }
+    softap_srv_stop();
+    bcm_wifi_stop_ap();
+    g_softap_mode = false;
+    g_ip_cfg_applied = false;
+    net_apply_ip_config(cfg);
+    g_last_reconn_ms = 0;
+    g_reconn_backoff = kReconnectBaseMs;
+}
+
+bool net_is_softap() {
+    return g_softap_mode;
+}
+
+void net_softap_ssid(char out[33]) {
+    if (!out) return;
+    std::snprintf(out, 33, "%s", g_softap_ssid[0] ? g_softap_ssid : "Garadget-Setup");
+}
+
+size_t net_softap_get_scan(bcm_scan_result_t* out, size_t maxOut, bool rescan) {
+    if (rescan && !g_softap_mode) {
+        const int found = bcm_wifi_scan(g_cached_aps, kMaxCachedAps, 2500);
+        if (found >= 0) {
+            g_cached_ap_count = static_cast<size_t>(found);
+        }
+    } else if (rescan && g_softap_mode) {
+        /* Try live escan during SoftAP; keep cached list if radio refuses mid-AP scan */
+        const int found = bcm_wifi_scan(g_cached_aps, kMaxCachedAps, 2000);
+        if (found > 0) {
+            g_cached_ap_count = static_cast<size_t>(found);
+        }
+    }
+    if (!out || maxOut == 0u) {
+        return g_cached_ap_count;
+    }
+    const size_t n = (g_cached_ap_count < maxOut) ? g_cached_ap_count : maxOut;
+    if (n > 0u) {
+        std::memcpy(out, g_cached_aps, n * sizeof(bcm_scan_result_t));
+    }
+    return n;
 }
 
 bool net_dns_resolve(const char* host, char ip_out[16]) {
@@ -459,7 +567,7 @@ uint32_t net_unix_time() {
 }
 
 bool net_is_ready() {
-    return has_valid_ip();
+    return !g_softap_mode && has_valid_ip();
 }
 
 int32_t net_cached_rssi() {
@@ -474,6 +582,7 @@ void net_get_status(NetStatus* out) {
     bcm_wifi_get_info(&wi);
     out->radioReady   = wi.initialized;
     out->linkUp       = wi.link_up;
+    out->apMode       = g_softap_mode;
     out->staticIpMode = g_static_mode;
     out->timeSynced   = g_time_synced;
     out->unixTime     = net_unix_time();

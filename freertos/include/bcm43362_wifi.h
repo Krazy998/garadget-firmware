@@ -26,6 +26,7 @@ typedef struct {
 typedef struct {
     bool     initialized;
     bool     link_up;
+    bool     ap_mode;
     bool     psk_keyed;
     uint16_t chip_id;
     uint8_t  chip_rev;
@@ -63,6 +64,10 @@ bool bcm_wifi_send_eth(const uint8_t* frame, size_t len);
 bool bcm_wifi_join(const char* ssid, const char* pass, uint32_t timeout_ms);
 void bcm_wifi_disconnect(void);
 bool bcm_wifi_get_rssi(int32_t* rssi_out);
+
+/* Start / stop open 2.4 GHz SoftAP mode on primary interface (e.g. "Garadget-XXXX", ch 6). */
+bool bcm_wifi_start_ap(const char* ssid, uint8_t channel);
+void bcm_wifi_stop_ap(void);
 
 /* Perform a live 2.4 GHz active Wi-Fi scan. Returns number of unique networks found, or -1 on error. */
 int  bcm_wifi_scan(bcm_scan_result_t* results, size_t max_results, uint32_t timeout_ms);

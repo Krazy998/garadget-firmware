@@ -42,7 +42,7 @@ uint32_t p1_runtime_stats_counter(void);
 /* Memory allocation: support both static (preferred for core tasks) and dynamic (heap_4) */
 #define configSUPPORT_STATIC_ALLOCATION         1
 #define configSUPPORT_DYNAMIC_ALLOCATION        1
-#define configTOTAL_HEAP_SIZE                   ( ( size_t ) ( 56 * 1024 ) )
+#define configTOTAL_HEAP_SIZE                   ( ( size_t ) ( 52 * 1024 ) )
 #define configAPPLICATION_ALLOCATED_HEAP        0
 
 /* Hooks & runtime safety diagnostics */

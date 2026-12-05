@@ -46,7 +46,7 @@ bool WifiManager::isReady() const {
 }
 
 bool WifiManager::isListening() const {
-    return false;
+    return garadget_rtos::net_is_softap();
 }
 
 int WifiManager::rssiDbm() const {

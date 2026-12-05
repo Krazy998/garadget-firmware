@@ -49,10 +49,13 @@ extern const uint32_t g_bcm43362_nvram_len;
 #define BDC_HEADER_VER_2           0x20u
 
 #define WLC_UP                     2u
+#define WLC_DOWN                   3u
 #define WLC_SET_INFRA              20u
 #define WLC_SET_AUTH               22u
 #define WLC_SET_SSID               26u
+#define WLC_SET_CHANNEL            30u
 #define WLC_DISASSOC               52u
+#define WLC_SET_AP                 118u
 #define WLC_GET_RSSI               127u
 #define WLC_SET_WSEC               134u
 #define WLC_SET_WPA_AUTH           165u
@@ -325,6 +328,11 @@ static void handle_async_event_locked(const uint8_t* frame, size_t len) {
     const uint32_t ev_type   = be32(ev->event_type);
     const uint32_t ev_status = be32(ev->status);
     const uint16_t ev_flags  = be16(ev->flags);
+
+    /* In SoftAP mode, client join/leave events must not drop the AP's LwIP link */
+    if (s_info.ap_mode) {
+        return;
+    }
 
     switch (ev_type) {
         case WLC_E_SET_SSID:
@@ -845,7 +853,7 @@ bool bcm_wifi_send_eth(const uint8_t* frame, size_t len) {
     }
 
     lock_wifi();
-    if (!s_info.initialized || !s_info.link_up) {
+    if (!s_info.initialized || (!s_info.link_up && !s_info.ap_mode)) {
         unlock_wifi();
         return false;
     }
@@ -895,6 +903,13 @@ bool bcm_wifi_join(const char* ssid, const char* pass, uint32_t timeout_ms) {
     if (!s_info.initialized) {
         unlock_wifi();
         return false;
+    }
+    if (s_info.ap_mode) {
+        sdpcm_send_ioctl(WLC_DOWN, true, NULL, 0, NULL, NULL, 1000);
+        uint32_t ap_off = 0u;
+        sdpcm_send_ioctl(WLC_SET_AP, true, &ap_off, sizeof(ap_off), NULL, NULL, 1000);
+        sdpcm_send_ioctl(WLC_UP, true, NULL, 0, NULL, NULL, 1000);
+        s_info.ap_mode = false;
     }
 
     /* Reset previous association cleanly */
@@ -1007,7 +1022,7 @@ void bcm_wifi_disconnect(void) {
 bool bcm_wifi_get_rssi(int32_t* rssi_out) {
     if (!rssi_out) return false;
     lock_wifi();
-    if (!s_info.initialized || !s_info.link_up) {
+    if (!s_info.initialized || !s_info.link_up || s_info.ap_mode) {
         unlock_wifi();
         return false;
     }
@@ -1019,6 +1034,104 @@ bool bcm_wifi_get_rssi(int32_t* rssi_out) {
         *rssi_out = val;
     }
     return ok;
+}
+
+bool bcm_wifi_start_ap(const char* ssid, uint8_t channel) {
+    if (!ssid || ssid[0] == '\0') {
+        return false;
+    }
+    const size_t ssid_len = strlen(ssid);
+    if (ssid_len > 32u) {
+        return false;
+    }
+    if (channel < 1u || channel > 11u) {
+        channel = 6u;
+    }
+
+    lock_wifi();
+    if (!s_info.initialized) {
+        unlock_wifi();
+        return false;
+    }
+
+    /* Tear down any active STA link cleanly first */
+    sdpcm_send_ioctl(WLC_DISASSOC, true, NULL, 0, NULL, NULL, 500);
+    s_info.link_up = false;
+    s_info.psk_keyed = false;
+    s_info.ap_mode = false;
+    notify_link_state_locked(false);
+
+    /* BCM43362 primary-interface SoftAP bringup sequence */
+    sdpcm_send_ioctl(WLC_DOWN, true, NULL, 0, NULL, NULL, 1000);
+    iovar_set_u32("mpc", 0u);
+
+    uint32_t ap_on = 1u;
+    if (!sdpcm_send_ioctl(WLC_SET_AP, true, &ap_on, sizeof(ap_on), NULL, NULL, 1000)) {
+        set_stage("ap_set_mode_err");
+        uint32_t ap_off = 0u;
+        sdpcm_send_ioctl(WLC_SET_AP, true, &ap_off, sizeof(ap_off), NULL, NULL, 1000);
+        sdpcm_send_ioctl(WLC_UP, true, NULL, 0, NULL, NULL, 1000);
+        unlock_wifi();
+        return false;
+    }
+
+    uint32_t ch = channel;
+    sdpcm_send_ioctl(WLC_SET_CHANNEL, true, &ch, sizeof(ch), NULL, NULL, 1000);
+
+    uint32_t auth     = 0u; /* OPEN_AUTH */
+    uint32_t wsec     = WSEC_NONE;
+    uint32_t wpa_auth = WPA_AUTH_DISABLED;
+    sdpcm_send_ioctl(WLC_SET_AUTH, true, &auth, sizeof(auth), NULL, NULL, 1000);
+    sdpcm_send_ioctl(WLC_SET_WSEC, true, &wsec, sizeof(wsec), NULL, NULL, 1000);
+    sdpcm_send_ioctl(WLC_SET_WPA_AUTH, true, &wpa_auth, sizeof(wpa_auth), NULL, NULL, 1000);
+    iovar_set_u32("closednet", 0u);
+
+    if (!sdpcm_send_ioctl(WLC_UP, true, NULL, 0, NULL, NULL, 1000)) {
+        set_stage("ap_up_err");
+        unlock_wifi();
+        return false;
+    }
+
+    wlc_ssid_t wssid;
+    memset(&wssid, 0, sizeof(wssid));
+    wssid.SSID_len = (uint32_t)ssid_len;
+    memcpy(wssid.SSID, ssid, ssid_len);
+    if (!sdpcm_send_ioctl(WLC_SET_SSID, true, &wssid, sizeof(wssid), NULL, NULL, 1000)) {
+        set_stage("ap_ssid_err");
+        unlock_wifi();
+        return false;
+    }
+
+    /* Explicitly enable BSS 0 on APSTA firmware builds */
+    struct { uint32_t bsscfg_idx; uint32_t enable; } bss_up = { 0u, 1u };
+    iovar_set("bss", &bss_up, sizeof(bss_up));
+
+    memcpy(s_info.ssid, ssid, ssid_len);
+    s_info.ssid[ssid_len] = '\0';
+    s_info.ap_mode = true;
+    s_info.link_up = true;
+    set_stage("softap");
+    notify_link_state_locked(true);
+    unlock_wifi();
+    return true;
+}
+
+void bcm_wifi_stop_ap(void) {
+    lock_wifi();
+    if (s_info.initialized && s_info.ap_mode) {
+        sdpcm_send_ioctl(WLC_DOWN, true, NULL, 0, NULL, NULL, 1000);
+        uint32_t ap_off = 0u;
+        uint32_t infra  = 1u;
+        sdpcm_send_ioctl(WLC_SET_AP, true, &ap_off, sizeof(ap_off), NULL, NULL, 1000);
+        sdpcm_send_ioctl(WLC_SET_INFRA, true, &infra, sizeof(infra), NULL, NULL, 1000);
+        sdpcm_send_ioctl(WLC_UP, true, NULL, 0, NULL, NULL, 1000);
+        s_info.ap_mode = false;
+        s_info.link_up = false;
+        s_info.ssid[0] = '\0';
+        set_stage("ready");
+        notify_link_state_locked(false);
+    }
+    unlock_wifi();
 }
 
 int bcm_wifi_scan(bcm_scan_result_t* results, size_t max_results, uint32_t timeout_ms) {

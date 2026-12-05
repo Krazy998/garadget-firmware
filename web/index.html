@@ -324,7 +324,7 @@ nav button.active{color:#fff;background:var(--accent)}
         <div class="field"><label>New Admin Password</label><input type="password" id="cfg-apass" maxlength="31" placeholder="8-31 printable ASCII characters"></div>
         <div class="field"><label>Confirm New Password</label><input type="password" id="cfg-apass2" maxlength="31" placeholder="Re-enter new password"></div>
       </div>
-      <div class="field"><small id="apassHint">Password protection is required (8–31 printable ASCII characters). If forgotten, hold the physical M button for 3s to enter Wi-Fi Setup Mode (192.168.0.1) to reset it.</small></div>
+      <div class="field"><small id="apassHint">Password protection is required (8–31 printable ASCII characters). If forgotten, hold the physical M button for 3s (blinking blue) to enter Wi-Fi Setup Mode (192.168.0.1) to reset it.</small></div>
       <div class="actions"><button class="btn" onclick="saveAdminPass()">Update Password</button></div>
       <div id="tlsSecBox" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
         <label class="toggle"><input type="checkbox" id="cfg-htpo"> HTTPS Only (redirect HTTP port 80 &rarr; HTTPS port 443)</label>
@@ -373,7 +373,7 @@ nav button.active{color:#fff;background:var(--accent)}
   <div class="card">
     <h2>Admin Password Required</h2>
     <p style="font-size:.86rem;color:var(--muted);margin-bottom:12px">No Web Admin Password is set on this device. For security, passwords cannot be claimed over the LAN.</p>
-    <p style="font-size:.84rem;color:var(--fg)">Connect to the device's Wi-Fi Setup hotspot (<code>Photon-XXXX</code> &rarr; <code>http://192.168.0.1/</code>) or use USB Serial (<code>set apass=...</code>) to configure an admin password (8–31 printable ASCII characters).</p>
+    <p style="font-size:.84rem;color:var(--fg)">Connect to the device's Wi-Fi Setup hotspot (<code>Garadget-XXXX</code> &rarr; <code>http://192.168.0.1/</code>) or use USB Serial (<code>set apass &lt;password&gt;</code>) to configure an admin password (8–31 printable ASCII characters).</p>
   </div>
 </div>
 <div id="toast"></div>

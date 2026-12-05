@@ -112,6 +112,7 @@ APP_CXX_SRCS := \
     src/ota_p1.cpp \
     src/hal_p1_door.cpp \
     src/net/net_p1.cpp \
+    src/net/softap_srv_p1.cpp \
     src/net/tls_p1.cpp \
     src/net/mqtt_transport_lwip.cpp \
     src/net/wifi_manager_freertos.cpp \
