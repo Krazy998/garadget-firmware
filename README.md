@@ -9,7 +9,12 @@
 A complete, **100% local, cloud-free, standalone FreeRTOS V11.3.3** firmware rewrite for the **Garadget** garage door controller (**Particle P1 / STM32F205RGY6 + BCM43362**). Completely replaces Particle Device OS while preserving Particle's untouched USB DFU bootloader (`0x08000000`) for brick-proof recovery.
 
 <p align="center">
-  <img src="docs/Garadget_GUI.png" alt="Garadget Local Web UI" width="760">
+  <img src="docs/Garadget_GUI.png" alt="Garadget Local Web UI — Dashboard" width="780">
+</p>
+
+<p align="center">
+  <img src="docs/Garadget_Settings.png" alt="Garadget Local Web UI — Settings" width="386">
+  <img src="docs/Garadget_System.jpg" alt="Garadget Local Web UI — System & FreeRTOS Diagnostics" width="386">
 </p>
 
 ---
