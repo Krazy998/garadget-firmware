@@ -135,24 +135,16 @@ void send_text_response(HttpConn& conn, int code, const char* reason, const char
     }
 }
 
-void send_https_redirect(HttpConn& conn, const char* reqBuf, size_t hdrLen, const char* path) {
-    size_t hostLen = 0;
-    const char* host = garadget::findHttpHeaderValue(reqBuf, hdrLen, "host", &hostLen);
-    char hostClean[64] = {};
-    if (host && hostLen > 0) {
-        /* Strip any :80 port suffix */
-        size_t copyLen = 0;
-        while (copyLen < hostLen && copyLen + 1 < sizeof(hostClean) && host[copyLen] != ':') {
-            hostClean[copyLen] = host[copyLen];
-            ++copyLen;
-        }
-        hostClean[copyLen] = '\0';
+void send_https_redirect(HttpConn& conn, const char* path) {
+    /* Always redirect to the device's own LAN IP rather than trusting the client Host header */
+    NetStatus ns{};
+    net_get_status(&ns);
+    if (ns.ip[0] == '\0') {
+        const char* err = "{\"ok\":false,\"error\":\"https_required\"}";
+        send_text_response(conn, 426, "Upgrade Required", "application/json", err, std::strlen(err));
+        return;
     }
-    if (hostClean[0] == '\0') {
-        NetStatus ns{};
-        net_get_status(&ns);
-        std::snprintf(hostClean, sizeof(hostClean), "%s", ns.ip);
-    }
+    const char* safePath = (path && path[0] == '/' && path[1] != '/') ? path : "/";
     char hdr[256];
     const int hlen = std::snprintf(
         hdr, sizeof(hdr),
@@ -160,10 +152,18 @@ void send_https_redirect(HttpConn& conn, const char* reqBuf, size_t hdrLen, cons
         "Location: https://%s%s\r\n"
         "Content-Length: 0\r\n"
         "Connection: close\r\n\r\n",
-        hostClean, (path && path[0] == '/') ? path : "/");
+        ns.ip, safePath);
     if (hlen > 0) {
         send_all(conn, hdr, static_cast<size_t>(hlen));
     }
+}
+
+bool is_relay_busy() {
+    if (!g_ctx.door) return false;
+    xSemaphoreTakeRecursive(g_ctx.appMutex, portMAX_DELAY);
+    const bool busy = g_ctx.door->isClickSequenceBusy();
+    xSemaphoreGiveRecursive(g_ctx.appMutex);
+    return busy;
 }
 
 void send_gzip_html(HttpConn& conn, const uint8_t* data, size_t len) {
@@ -443,7 +443,7 @@ bool handle_client(HttpConn& conn, bool isHttps) {
         const bool httpsOnly = (tf & garadget::DeviceConfig::kTlsFlagHttpsOnly) != 0;
         if (httpsEn && httpsOnly) {
             conn.keepAlive = false;
-            send_https_redirect(conn, reqBuf, hdrLen, path);
+            send_https_redirect(conn, path);
             return false;
         }
     }
@@ -528,6 +528,11 @@ bool handle_client(HttpConn& conn, bool isHttps) {
 
     if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/ota/rollback") == 0) {
         conn.keepAlive = false;
+        if (is_relay_busy()) {
+            const char* err = "{\"ok\":false,\"error\":\"relay_busy\"}";
+            send_text_response(conn, 503, "Service Unavailable", "application/json", err, std::strlen(err));
+            return false;
+        }
         char errBuf[40] = {};
         if (!ota_request_rollback(errBuf, sizeof(errBuf))) {
             char errJson[96];
@@ -545,6 +550,12 @@ bool handle_client(HttpConn& conn, bool isHttps) {
     }
 
     if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/ota/begin") == 0) {
+        if (is_relay_busy()) {
+            conn.keepAlive = false;
+            const char* err = "{\"ok\":false,\"error\":\"relay_busy\"}";
+            send_text_response(conn, 503, "Service Unavailable", "application/json", err, std::strlen(err));
+            return false;
+        }
         const size_t cl = g_req_parser.contentLength();
         constexpr size_t kHdrV1 = sizeof(garadget_ota_header_t);
         constexpr size_t kHdrV2 = sizeof(garadget_ota_header_v2_t);
@@ -675,10 +686,15 @@ bool handle_client(HttpConn& conn, bool isHttps) {
 
     if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/ota") == 0) {
         conn.keepAlive = false;
+        if (is_relay_busy()) {
+            const char* err = "{\"ok\":false,\"error\":\"relay_busy\"}";
+            send_text_response(conn, 503, "Service Unavailable", "application/json", err, std::strlen(err));
+            return false;
+        }
         const size_t cl = g_req_parser.contentLength();
         constexpr size_t kHdrSize = sizeof(garadget_ota_header_t);
         constexpr size_t kMinOta  = kHdrSize + 256u;
-        constexpr size_t kMaxOta  = kHdrSize + GARADGET_APP_MAX_SIZE;
+        constexpr size_t kMaxOta  = sizeof(garadget_ota_header_v2_t) + GARADGET_APP_MAX_SIZE;
 
         if (cl < kMinOta || cl > kMaxOta) {
             const char* err = "{\"ok\":false,\"error\":\"invalid_ota_size\"}";

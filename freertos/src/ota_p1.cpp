@@ -250,6 +250,18 @@ bool ota_stage_begin(const garadget_ota_header_t* hdr) {
         return false;
     }
 
+    /* Staging overwrites SPI2 0x000000 (shared with the previous rollback backup).
+     * Clear has_backup immediately so an aborted/failed transfer can never leave a
+     * stale rollback button pointing at partially written SPI2 flash. */
+    garadget_ota_meta_t meta{};
+    if (ota_read_meta(&meta) && (meta.has_backup != 0u || meta.pending_swap != 0u)) {
+        meta.has_backup    = 0u;
+        meta.pending_swap  = 0u;
+        meta.backup_ver[0] = '\0';
+        meta.backup_size   = 0u;
+        meta_save(&meta);
+    }
+
     s_ota.hdr            = *hdr;
     s_ota.written        = 0;
     s_ota.flushed        = 0;
@@ -300,7 +312,7 @@ bool ota_stage_write(const uint8_t* data, size_t len) {
     if (len == 0u) {
         return true;
     }
-    if (s_ota.written + len > s_ota.hdr.image_size) {
+    if (len > (s_ota.hdr.image_size - s_ota.written)) {
         ota_stage_abort();
         return false;
     }
