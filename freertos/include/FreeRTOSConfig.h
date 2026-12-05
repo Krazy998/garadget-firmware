@@ -4,7 +4,15 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 extern uint32_t SystemCoreClock;
+void     p1_runtime_stats_init(void);
+uint32_t p1_runtime_stats_counter(void);
+#ifdef __cplusplus
+}
+#endif
 
 #define configUSE_PREEMPTION                    1
 #define configUSE_PORT_OPTIMISED_TASK_SELECTION 1
@@ -43,12 +51,16 @@ extern uint32_t SystemCoreClock;
 #define configCHECK_FOR_STACK_OVERFLOW          2
 #define configUSE_MALLOC_FAILED_HOOK            1
 #define configUSE_DAEMON_TASK_STARTUP_HOOK      0
+#define configUSE_TRACE_FACILITY                1
+#define configGENERATE_RUN_TIME_STATS           1
+#define portCONFIGURE_TIMER_FOR_RUN_TIME_STATS() p1_runtime_stats_init()
+#define portGET_RUN_TIME_COUNTER_VALUE()         p1_runtime_stats_counter()
 
 /* Software timers (used for independent relay safety cutoff) */
 #define configUSE_TIMERS                        1
 #define configTIMER_TASK_PRIORITY               ( configMAX_PRIORITIES - 1 )
 #define configTIMER_QUEUE_LENGTH                10
-#define configTIMER_TASK_STACK_DEPTH            ( 256 )
+#define configTIMER_TASK_STACK_DEPTH            ( 160 )
 
 /* Optional APIs */
 #define INCLUDE_vTaskPrioritySet                1
@@ -80,5 +92,11 @@ extern uint32_t SystemCoreClock;
 #define xPortSysTickHandler                     SysTick_Handler
 
 /* Fail-safe assert: force relay & laser OFF before halting/resetting */
+#ifdef __cplusplus
+extern "C" {
+#endif
 void p1_assert_failed(const char* file, int line);
+#ifdef __cplusplus
+}
+#endif
 #define configASSERT( x ) if( ( x ) == 0 ) { p1_assert_failed(__FILE__, __LINE__); }

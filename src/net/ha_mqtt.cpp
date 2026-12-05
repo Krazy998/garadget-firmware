@@ -8,6 +8,8 @@
 
 #ifdef PARTICLE
 #include "Particle.h"
+#elif defined(GARADGET_FREERTOS)
+#include "freertos_particle_shim.h"
 #endif
 
 namespace garadget {
@@ -265,7 +267,7 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
     return !w.truncated();
 }
 
-#ifdef PARTICLE
+#if defined(PARTICLE) || defined(GARADGET_FREERTOS)
 
 void HaMqttBridge::onConnectStatic(void* ctx) {
     static_cast<HaMqttBridge*>(ctx)->onConnected();
@@ -576,6 +578,6 @@ void HaMqttBridge::publishAlert(const char* alertJson) {
     client_.publish(topic, alertJson, false);
 }
 
-#endif // PARTICLE
+#endif // PARTICLE || GARADGET_FREERTOS
 
 } // namespace garadget

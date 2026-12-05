@@ -40,6 +40,7 @@ public:
     void triggerDiscoveryRefresh();
 
     bool isConnected() const { return client_.isConnected(); }
+    uint8_t lastConnAck() const { return client_.lastConnAckCode(); }
     const char* topicId() const { return topicId_; }
 
     // Pure builder exposed for unit testing HA Discovery JSON payloads

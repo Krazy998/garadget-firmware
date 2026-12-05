@@ -180,6 +180,12 @@ void testTimezoneNorthAndSouth() {
     assert(tz.offsetMinutesForUtc(1700000000) == -780);
     assert(tz.setConfig("14"));
     assert(tz.offsetMinutesForUtc(1700000000) == 840);
+    assert(tz.setConfig("+10:00"));
+    assert(tz.offsetMinutesForUtc(1700000000) == 600);
+    assert(tz.setConfig("-05:30"));
+    assert(tz.offsetMinutesForUtc(1700000000) == -330);
+    assert(!tz.setConfig("+10:60"));
+    assert(!tz.setConfig("+10:5"));
 
     // Leap year Feb 29 handling + weekNum=0 (last weekday of month: Europe/Berlin CET +1 / CEST +2)
     // Last Sun Mar 1am UTC (standard +1) -> 00031+1; Last Sun Oct 1am (wait: hour=2 CET / 3 CEST)

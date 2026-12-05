@@ -37,16 +37,29 @@ bool         g_dhcp_active  = false;
 bool         g_static_mode  = false;
 char         g_hostname[32] = "garadget";
 
+/* Track last applied IP configuration so unrelated config saves never reset DHCP */
+bool         g_ip_cfg_applied    = false;
+uint8_t      g_last_ip_mode      = 0;
+uint8_t      g_last_static_ip[4]   = {};
+uint8_t      g_last_static_mask[4] = {};
+uint8_t      g_last_static_gw[4]   = {};
+uint8_t      g_last_static_dns[4]  = {};
+
 /* Synced UTC wall clock: unix = g_sync_epoch + (now_ms - g_sync_tick_ms) / 1000 */
 bool         g_time_synced   = false;
+volatile bool g_sntp_force   = false;
 uint32_t     g_sync_epoch    = 0;
 uint32_t     g_sync_tick_ms  = 0;
 uint32_t     g_last_sntp_try = 0;
+uint32_t     g_sntp_backoff  = 30000u;
 char         g_sntp_ip[16]   = "0.0.0.0";
 
-/* Auto-reconnect state */
+/* Auto-reconnect & cached RSSI state (avoids firing SDIO IOCTLs 20x/sec) */
 uint32_t     g_last_reconn_ms = 0;
 uint32_t     g_reconn_backoff = kReconnectBaseMs;
+int32_t      g_cached_rssi    = 0;
+uint32_t     g_last_rssi_ms   = 0;
+bool         g_rssi_valid     = false;
 
 uint8_t      g_tx_linear[1600];
 
@@ -141,10 +154,28 @@ bool has_valid_ip() {
 
 }  // namespace
 
-void net_apply_ip_config(const garadget::DeviceConfig& cfg) {
+bool net_apply_ip_config(const garadget::DeviceConfig& cfg) {
     if (!g_netif_added) {
-        return;
+        return false;
     }
+
+    const bool unchanged = g_ip_cfg_applied &&
+        (cfg.ipMode == g_last_ip_mode) &&
+        (cfg.ipMode == 0u ||
+         (std::memcmp(cfg.staticIp,   g_last_static_ip,   4) == 0 &&
+          std::memcmp(cfg.staticMask, g_last_static_mask, 4) == 0 &&
+          std::memcmp(cfg.staticGw,   g_last_static_gw,   4) == 0 &&
+          std::memcmp(cfg.staticDns,  g_last_static_dns,  4) == 0));
+    if (unchanged) {
+        return false;
+    }
+
+    g_ip_cfg_applied = true;
+    g_last_ip_mode   = cfg.ipMode;
+    std::memcpy(g_last_static_ip,   cfg.staticIp,   4);
+    std::memcpy(g_last_static_mask, cfg.staticMask, 4);
+    std::memcpy(g_last_static_gw,   cfg.staticGw,   4);
+    std::memcpy(g_last_static_dns,  cfg.staticDns,  4);
 
     LOCK_TCPIP_CORE();
     if (cfg.ipMode == 1u) {
@@ -164,15 +195,18 @@ void net_apply_ip_config(const garadget::DeviceConfig& cfg) {
         }
     } else {
         g_static_mode = false;
-        ip4_addr_t zero;
-        ip4_addr_set_zero(&zero);
-        netif_set_addr(&g_netif, &zero, &zero, &zero);
-        if (netif_is_link_up(&g_netif) && !g_dhcp_active) {
-            dhcp_start(&g_netif);
-            g_dhcp_active = true;
+        if (!g_dhcp_active) {
+            ip4_addr_t zero;
+            ip4_addr_set_zero(&zero);
+            netif_set_addr(&g_netif, &zero, &zero, &zero);
+            if (netif_is_link_up(&g_netif)) {
+                dhcp_start(&g_netif);
+                g_dhcp_active = true;
+            }
         }
     }
     UNLOCK_TCPIP_CORE();
+    return true;
 }
 
 bool net_init(const garadget::DeviceConfig& cfg) {
@@ -225,7 +259,9 @@ bool net_init(const garadget::DeviceConfig& cfg) {
 }
 
 void net_poll(const garadget::DeviceConfig& cfg) {
-    bcm_wifi_poll();
+    (void)cfg;
+    /* Drain all pending SDIO F2 RX frames promptly */
+    while (bcm_wifi_poll() > 0) {}
 
     const uint32_t now = tick_ms();
     bcm_wifi_info_t wi;
@@ -233,6 +269,8 @@ void net_poll(const garadget::DeviceConfig& cfg) {
 
     /* Auto-reconnect on link drop if credentials exist */
     if (wi.initialized && !wi.link_up) {
+        g_rssi_valid = false;
+        g_cached_rssi = 0;
         if ((now - g_last_reconn_ms) >= g_reconn_backoff) {
             g_last_reconn_ms = now;
             WifiCredentials creds{};
@@ -246,17 +284,40 @@ void net_poll(const garadget::DeviceConfig& cfg) {
                 }
             }
         }
+    } else if (wi.initialized && wi.link_up) {
+        /* Refresh RSSI at most once every 5s in wifi_task (instead of per-tick from mqtt_task) */
+        if (!g_rssi_valid || (now - g_last_rssi_ms) >= 5000u) {
+            int32_t rssi = 0;
+            if (bcm_wifi_get_rssi(&rssi)) {
+                g_cached_rssi = rssi;
+                g_rssi_valid = true;
+            }
+            g_last_rssi_ms = now;
+        }
+    }
+}
+
+void net_request_sntp_sync() {
+    g_sntp_force    = true;
+    g_sntp_backoff  = 30000u;
+    g_last_sntp_try = 0u;
+}
+
+void net_sntp_tick(const garadget::DeviceConfig& cfg) {
+    if (!has_valid_ip() || cfg.ntpServer[0] == '\0') {
         return;
     }
-
-    /* Periodic SNTP sync once we have an IP */
-    if (has_valid_ip() && cfg.ntpServer[0] != '\0') {
-        const uint32_t interval_ms = g_time_synced ? (kSntpSyncIntervalS * 1000u) : 30000u;
-        if (g_last_sntp_try == 0u || (now - g_last_sntp_try) >= interval_ms) {
-            g_last_sntp_try = now;
-            uint32_t epoch = 0;
-            char ip_buf[16];
-            net_sntp_sync(cfg.ntpServer, &epoch, ip_buf);
+    const uint32_t now = tick_ms();
+    const uint32_t interval_ms = g_time_synced ? (kSntpSyncIntervalS * 1000u) : g_sntp_backoff;
+    if (g_sntp_force || g_last_sntp_try == 0u || (now - g_last_sntp_try) >= interval_ms) {
+        g_sntp_force    = false;
+        g_last_sntp_try = now;
+        uint32_t epoch = 0;
+        char ip_buf[16];
+        if (net_sntp_sync(cfg.ntpServer, &epoch, ip_buf)) {
+            g_sntp_backoff = 30000u;
+        } else {
+            g_sntp_backoff = (g_sntp_backoff < 300000u) ? (g_sntp_backoff * 2u) : 300000u;
         }
     }
 }
@@ -397,6 +458,14 @@ uint32_t net_unix_time() {
     return g_sync_epoch + ((tick_ms() - g_sync_tick_ms) / 1000u);
 }
 
+bool net_is_ready() {
+    return has_valid_ip();
+}
+
+int32_t net_cached_rssi() {
+    return g_rssi_valid ? g_cached_rssi : 0;
+}
+
 void net_get_status(NetStatus* out) {
     if (!out) return;
     std::memset(out, 0, sizeof(*out));
@@ -414,13 +483,7 @@ void net_get_status(NetStatus* out) {
     std::snprintf(out->mac, sizeof(out->mac), "%02X:%02X:%02X:%02X:%02X:%02X",
                   wi.mac[0], wi.mac[1], wi.mac[2], wi.mac[3], wi.mac[4], wi.mac[5]);
     std::snprintf(out->sntpServerIp, sizeof(out->sntpServerIp), "%s", g_sntp_ip);
-
-    if (wi.link_up) {
-        int32_t rssi = 0;
-        if (bcm_wifi_get_rssi(&rssi)) {
-            out->rssi = rssi;
-        }
-    }
+    out->rssi = (wi.link_up && g_rssi_valid) ? g_cached_rssi : 0;
 
     if (g_netif_added) {
         LOCK_TCPIP_CORE();

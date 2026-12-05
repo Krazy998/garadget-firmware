@@ -394,15 +394,10 @@ static void handle_data_frame_locked(const uint8_t* frame, size_t len) {
 
     bcm_eth_rx_cb_t cb = s_eth_rx_cb;
     void* ctx = s_cb_ctx;
-    if (cb) {
-        /* Copy Ethernet payload out before unlocking so re-entrant TX from LwIP is safe */
-        static uint8_t s_eth_deliver[1600];
-        if (eth_len <= sizeof(s_eth_deliver)) {
-            memcpy(s_eth_deliver, frame + eth_off, eth_len);
-            unlock_wifi();
-            cb(s_eth_deliver, eth_len, ctx);
-            lock_wifi();
-        }
+    if (cb && eth_len <= 1536u) {
+        /* on_bcm_eth_rx copies directly into an LwIP PBUF_POOL and posts to tcpip_input
+         * without re-entering bcm_wifi_*, avoiding a 1600-byte bounce buffer & extra memcpy. */
+        cb(frame + eth_off, eth_len, ctx);
     }
 }
 

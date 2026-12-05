@@ -27,6 +27,7 @@ LINKER_LD    := linker/stm32f205_p1_dfu.ld
 
 CPU_FLAGS    := -mcpu=cortex-m3 -mthumb -mfloat-abi=soft
 DEFS         := -DSTM32F205xx -DUSE_HAL_DRIVER -DHSE_VALUE=26000000U \
+                -DGARADGET_FREERTOS \
                 -DLFS_NO_MALLOC -DLFS_NO_DEBUG -DLFS_NO_WARN -DLFS_NO_ERROR
 
 INCLUDES     := \
@@ -71,15 +72,20 @@ APP_CXX_SRCS := \
     src/fs_p1.cpp \
     src/hal_p1_door.cpp \
     src/net/net_p1.cpp \
+    src/net/mqtt_transport_lwip.cpp \
+    src/net/wifi_manager_freertos.cpp \
+    src/net/web_server_p1.cpp \
     src/main.cpp
 
-# Shared portable Garadget core C++17 engine (reused directly from ../src/core/)
+# Shared portable Garadget core & MQTT/HA C++17 engine (reused directly from ../src/)
 CORE_CXX_SRCS := \
     $(ROOT_DIR)/src/core/json_utils.cpp \
     $(ROOT_DIR)/src/core/timezone.cpp \
     $(ROOT_DIR)/src/core/config.cpp \
     $(ROOT_DIR)/src/core/door_controller.cpp \
-    $(ROOT_DIR)/src/core/alert_engine.cpp
+    $(ROOT_DIR)/src/core/alert_engine.cpp \
+    $(ROOT_DIR)/src/net/mqtt_client.cpp \
+    $(ROOT_DIR)/src/net/ha_mqtt.cpp
 
 # Upstream vendor sources
 STARTUP_ASM  := $(CMSIS_F2)/Source/Templates/gcc/startup_stm32f205xx.s

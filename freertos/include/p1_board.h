@@ -87,6 +87,10 @@ bool     p1_button_pressed(void);
 bool     p1_rng_read32(uint32_t* out);
 void     p1_unique_id_hex(char out[25]);
 
+/* Hardware 32-bit TIM5 10 kHz counter for FreeRTOS runtime CPU profiling */
+void     p1_runtime_stats_init(void);
+uint32_t p1_runtime_stats_counter(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -30,12 +30,18 @@ struct NetStatus {
  * auto-join saved LittleFS Wi-Fi credentials (/wifi.bin) if present. */
 bool net_init(const garadget::DeviceConfig& cfg);
 
-/* Periodic pump called from wifi_task: drains SDIO F2 RX frames, handles
- * auto-reconnect and periodic SNTP sync. */
+/* Periodic pump called from wifi_task: drains SDIO F2 RX frames and handles
+ * Wi-Fi auto-reconnect (never performs blocking DNS/socket I/O while link is UP). */
 void net_poll(const garadget::DeviceConfig& cfg);
 
-/* Reapply DHCP vs Static IP configuration without rebooting. */
-void net_apply_ip_config(const garadget::DeviceConfig& cfg);
+/* Periodic SNTP sync pump — call from a task other than wifi_task so SDIO RX never stalls. */
+void net_sntp_tick(const garadget::DeviceConfig& cfg);
+
+/* Request an immediate SNTP sync on the next net_sntp_tick() cycle. */
+void net_request_sntp_sync();
+
+/* Apply DHCP vs Static IP configuration; returns true if the IP config changed. */
+bool net_apply_ip_config(const garadget::DeviceConfig& cfg);
 
 /* Join a 2.4 GHz Wi-Fi network (and optionally persist credentials to LittleFS). */
 bool net_wifi_join(const char* ssid, const char* pass, bool save_creds,
@@ -52,6 +58,12 @@ bool net_sntp_sync(const char* server, uint32_t* epoch_out, char server_ip_out[1
 bool     net_time_valid();
 uint32_t net_unix_time();
 
+/* Fast, zero-IOCTL helpers safe to call frequently from any task. */
+bool     net_is_ready();
+int32_t  net_cached_rssi();
+
 void net_get_status(NetStatus* out);
+void mqtt_tcp_last_status(char* out, size_t outCap);
+void mqtt_set_io_yield_hooks(void (*pre_block)(), void (*post_block)());
 
 }  // namespace garadget_rtos

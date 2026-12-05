@@ -4,6 +4,8 @@
 
 #ifdef PARTICLE
 #include "Particle.h"
+#elif defined(GARADGET_FREERTOS)
+#include "freertos_particle_shim.h"
 #endif
 
 namespace garadget {
@@ -19,7 +21,7 @@ constexpr uint8_t kPktPingReq    = 0xC0;
 constexpr uint8_t kPktPingResp   = 0xD0;
 constexpr uint8_t kPktDisconnect = 0xE0;
 
-#ifdef PARTICLE
+#if defined(PARTICLE) || defined(GARADGET_FREERTOS)
 TCPClient gMqttTcp;
 #endif
 } // namespace
@@ -205,7 +207,7 @@ bool MqttClient::parsePublishPayload(uint8_t header, const uint8_t* body, size_t
     return true;
 }
 
-#ifdef PARTICLE
+#if defined(PARTICLE) || defined(GARADGET_FREERTOS)
 
 void MqttClient::closeTransport() {
     gMqttTcp.stop();
@@ -569,6 +571,6 @@ void MqttClient::handlePublishPacket(uint8_t header, const uint8_t* body, size_t
     }
 }
 
-#endif // PARTICLE
+#endif // PARTICLE || GARADGET_FREERTOS
 
 } // namespace garadget

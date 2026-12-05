@@ -328,13 +328,31 @@ void p1_reboot(void) {
 }
 
 void p1_unique_id_hex(char out[25]) {
-    static const char kHex[] = "0123456789ABCDEF";
+    /* Lowercase hex matches Particle Device OS System.deviceID() byte-for-byte
+     * so Home Assistant MQTT Discovery reuses the exact same device & entity IDs. */
+    static const char kHex[] = "0123456789abcdef";
     const uint8_t* uid = (const uint8_t*)P1_STM32_UID_BASE;
     for (int i = 0; i < 12; ++i) {
         out[i * 2]     = kHex[(uid[i] >> 4) & 0x0Fu];
         out[i * 2 + 1] = kHex[uid[i] & 0x0Fu];
     }
     out[24] = '\0';
+}
+
+void p1_runtime_stats_init(void) {
+    /* TIM5 is a 32-bit hardware up-counter on APB1 (60 MHz timer clock):
+     * PSC = 5999 -> 10 kHz (100 us per tick, wraps every 4.97 days, 0% CPU overhead). */
+    __HAL_RCC_TIM5_CLK_ENABLE();
+    TIM5->CR1 = 0u;
+    TIM5->PSC = 5999u;
+    TIM5->ARR = 0xFFFFFFFFu;
+    TIM5->CNT = 0u;
+    TIM5->EGR = TIM_EGR_UG;
+    TIM5->CR1 = TIM_CR1_CEN;
+}
+
+uint32_t p1_runtime_stats_counter(void) {
+    return TIM5->CNT;
 }
 
 /* ============================================================================

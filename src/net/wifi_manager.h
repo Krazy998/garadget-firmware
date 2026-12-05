@@ -47,7 +47,7 @@ private:
     std::atomic<bool> exitSetupRequested_{false};
     std::atomic<bool> setupActivityTouched_{false};
     char deviceId_[32]{};
-    char systemVersion_[16]{};
+    char systemVersion_[24]{};
 };
 
 } // namespace garadget

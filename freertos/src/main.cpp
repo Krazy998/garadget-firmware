@@ -18,11 +18,14 @@
 #include "bcm43362_sdio.h"
 #include "bcm43362_wifi.h"
 #include "net_p1.h"
+#include "web_server_p1.h"
 
 #include "core/alert_engine.h"
 #include "core/config.h"
 #include "core/door_controller.h"
 #include "core/types.h"
+#include "net/ha_mqtt.h"
+#include "net/wifi_manager.h"
 
 #include "stm32f2xx_hal.h"
 #include "FreeRTOS.h"
@@ -53,6 +56,42 @@ garadget::ConfigManager              g_cfg_mgr;
 garadget_rtos::FreeRtosDoorHardware  g_door_hw;
 garadget::DoorController             g_door(g_door_hw, g_cfg_mgr.data());
 garadget::AlertEngine                g_alerts(g_cfg_mgr.data());
+garadget::WifiManager                g_wifi_mgr;
+garadget::HaMqttBridge               g_mqtt(g_cfg_mgr, g_fs_storage, g_door, g_alerts, g_wifi_mgr);
+
+volatile bool g_mqtt_reconfig_pending   = false;
+volatile bool g_mqtt_rediscover_pending = false;
+volatile bool g_mqtt_cfg_pub_pending    = false;
+volatile bool g_mqtt_status_pub_pending = false;
+volatile bool g_mqtt_alert_pub_pending  = false;
+volatile bool g_reboot_pending          = false;
+volatile uint32_t g_reboot_at_ms        = 0;
+
+char     g_pending_alert_json[160] = {};
+
+uint32_t g_last_mqtt_hash = 0;
+char     g_last_ntp_server[garadget::kNtpServerCap] = {};
+
+uint32_t hash_mqtt_cfg(const garadget::DeviceConfig& c) {
+    uint32_t h = 2166136261u;
+    auto mix = [&h](const void* p, size_t n) {
+        const auto* b = static_cast<const uint8_t*>(p);
+        for (size_t i = 0; i < n; ++i) {
+            h ^= b[i];
+            h *= 16777619u;
+        }
+    };
+    mix(&c.mqttEnabled, sizeof(c.mqttEnabled));
+    mix(&c.haDiscovery, sizeof(c.haDiscovery));
+    mix(&c.mqttPort, sizeof(c.mqttPort));
+    mix(&c.mqttKeepAliveSec, sizeof(c.mqttKeepAliveSec));
+    mix(c.mqttHost, std::strlen(c.mqttHost));
+    mix(c.mqttUser, std::strlen(c.mqttUser));
+    mix(c.mqttPass, std::strlen(c.mqttPass));
+    mix(c.haPrefix, std::strlen(c.haPrefix));
+    mix(c.deviceName, std::strlen(c.deviceName));
+    return h;
+}
 
 StaticSemaphore_t g_app_mutex_buf;
 SemaphoreHandle_t g_app_mutex = nullptr;
@@ -63,7 +102,7 @@ TaskHandle_t g_usb_task  = nullptr;
 TaskHandle_t g_btn_task  = nullptr;
 
 StaticTask_t g_wdg_tcb;
-StackType_t  g_wdg_stack[192];
+StackType_t  g_wdg_stack[128];
 
 StaticTask_t g_door_tcb;
 StackType_t  g_door_stack[512];
@@ -72,16 +111,36 @@ StaticTask_t g_usb_tcb;
 StackType_t  g_usb_stack[768];
 
 StaticTask_t g_btn_tcb;
-StackType_t  g_btn_stack[192];
+StackType_t  g_btn_stack[128];
 
 TaskHandle_t g_wifi_task = nullptr;
 StaticTask_t g_wifi_tcb;
-StackType_t  g_wifi_stack[640];
+StackType_t  g_wifi_stack[512];
 
-/* Off-stack scratch buffers for CLI JSON & Wi-Fi scan results */
+TaskHandle_t g_mqtt_task = nullptr;
+StaticTask_t g_mqtt_tcb;
+StackType_t  g_mqtt_stack[768];
+
+/* Off-stack scratch buffers owned exclusively by mqtt_task (saves 560 B of task stack) */
+garadget::DeviceConfig g_mqtt_sntp_cfg_snap{};
+char                   g_mqtt_alert_copy[160] = {};
+
+#define APP_LOCK()   xSemaphoreTakeRecursive(g_app_mutex, portMAX_DELAY)
+#define APP_UNLOCK() xSemaphoreGiveRecursive(g_app_mutex)
 char g_cli_json_buf[1024];
 char g_last_alert_buf[128] = "none";
-bcm_scan_result_t g_scan_results[24];
+
+void mqtt_pre_io_unlock() {
+    if (xTaskGetCurrentTaskHandle() == g_mqtt_task) {
+        APP_UNLOCK();
+    }
+}
+
+void mqtt_post_io_lock() {
+    if (xTaskGetCurrentTaskHandle() == g_mqtt_task) {
+        APP_LOCK();
+    }
+}
 
 uint32_t now_ms() {
     return static_cast<uint32_t>(xTaskGetTickCount());
@@ -93,32 +152,112 @@ void cdc_write(const char* s) {
     }
     const size_t len = std::strlen(s);
     size_t sent = 0;
+    const uint32_t start = now_ms();
     while (sent < len && tud_cdc_connected()) {
         const uint32_t avail = tud_cdc_write_available();
         if (avail == 0) {
             tud_cdc_write_flush();
-            vTaskDelay(pdMS_TO_TICKS(2));
+            /* Pump TinyUSB device task so TX endpoint drains even from inside usb_task */
+            tud_task_ext(2, false);
+            if ((now_ms() - start) >= 1000u) {
+                break;
+            }
             continue;
         }
         const uint32_t chunk = (len - sent > avail) ? avail : static_cast<uint32_t>(len - sent);
         sent += tud_cdc_write(s + sent, chunk);
+        tud_cdc_write_flush();
     }
-    tud_cdc_write_flush();
+    tud_task_ext(0, false);
 }
 
 void on_door_status_changed(garadget::DoorStatus oldStatus, garadget::DoorStatus newStatus, void* ctx) {
     (void)oldStatus;
     (void)ctx;
-    g_alerts.onStatusChange(newStatus, now_ms());
+    const uint32_t t = now_ms();
+    g_alerts.onStatusChange(newStatus, t);
+    /* Defer socket publish to mqtt_task so door_task never blocks on TCP I/O */
+    g_mqtt_status_pub_pending = true;
 }
 
 void on_alert_fired(const char* alertType, const char* alertData, const char* jsonPayload, void* ctx) {
-    (void)jsonPayload;
     (void)ctx;
     std::snprintf(g_last_alert_buf, sizeof(g_last_alert_buf), "%s:%s @ %lu ms",
                   alertType ? alertType : "?",
                   alertData ? alertData : "",
                   static_cast<unsigned long>(now_ms()));
+    if (jsonPayload && jsonPayload[0] != '\0') {
+        std::snprintf(g_pending_alert_json, sizeof(g_pending_alert_json), "%s", jsonPayload);
+        g_mqtt_alert_pub_pending = true;
+    }
+}
+
+void on_config_saved(void* ctx) {
+    (void)ctx;
+    APP_LOCK();
+    const garadget::DeviceConfig snap = g_cfg_mgr.data();
+    g_door_hw.setMaxRelayPulseMs(snap.relayTimeMs + 50u);
+    g_door_hw.configureSensorMode(static_cast<garadget::SensorMode>(snap.sensorMode));
+    const uint32_t newMqttHash = hash_mqtt_cfg(snap);
+    const bool mqttChanged = (newMqttHash != g_last_mqtt_hash);
+    if (mqttChanged) {
+        g_last_mqtt_hash = newMqttHash;
+    }
+    const bool ntpChanged = (std::strcmp(snap.ntpServer, g_last_ntp_server) != 0);
+    if (ntpChanged) {
+        std::snprintf(g_last_ntp_server, sizeof(g_last_ntp_server), "%s", snap.ntpServer);
+    }
+    APP_UNLOCK();
+
+    if (ntpChanged && snap.ntpServer[0] != '\0') {
+        garadget_rtos::net_request_sntp_sync();
+    }
+    if (mqttChanged) {
+        g_mqtt_reconfig_pending = true;
+    } else {
+        g_mqtt_cfg_pub_pending = true;
+    }
+    /* Only reconfigure LwIP / reboot when IP mode or static IP fields actually changed */
+    if (garadget_rtos::net_apply_ip_config(snap)) {
+        g_reboot_at_ms = now_ms() + 500u;
+        g_reboot_pending = true;
+    }
+}
+
+void on_system_action(const char* action, void* ctx) {
+    (void)ctx;
+    if (!action) return;
+    if (std::strcmp(action, "scan") == 0) {
+        APP_LOCK();
+        g_door.forceScan(now_ms());
+        APP_UNLOCK();
+    } else if (std::strcmp(action, "sync-time") == 0) {
+        garadget_rtos::net_request_sntp_sync();
+    } else if (std::strcmp(action, "ha-rediscover") == 0) {
+        g_mqtt_rediscover_pending = true;
+    } else if (std::strcmp(action, "wifi-setup") == 0) {
+        /* SoftAP provisioning arrives in Phase 5; keep link intact for now */
+    } else if (std::strcmp(action, "clear-wifi") == 0) {
+        APP_LOCK();
+        if (g_cfg_mgr.data().ipMode != 0) {
+            g_cfg_mgr.mutableData().ipMode = 0;
+            g_cfg_mgr.save(g_fs_storage);
+        }
+        APP_UNLOCK();
+        garadget_rtos::net_wifi_forget();
+    } else if (std::strcmp(action, "reboot") == 0) {
+        g_reboot_at_ms = now_ms() + 400u;
+        g_reboot_pending = true;
+    } else if (std::strcmp(action, "factory-reset") == 0 ||
+               std::strcmp(action, "reset") == 0) {
+        APP_LOCK();
+        g_cfg_mgr.resetDefaults();
+        g_cfg_mgr.save(g_fs_storage);
+        APP_UNLOCK();
+        garadget_rtos::net_wifi_forget();
+        g_reboot_at_ms = now_ms() + 500u;
+        g_reboot_pending = true;
+    }
 }
 
 uint8_t scale_bright(uint8_t base, uint8_t pct) {
@@ -168,14 +307,16 @@ void update_status_led(uint32_t tick_idx, garadget::DoorStatus status, uint8_t s
 
 void print_help() {
     cdc_write(
-        "\r\nGaradget P1 — FreeRTOS Phase 2B Console\r\n"
+        "\r\nGaradget P1 — FreeRTOS Phase 3 Console\r\n"
         "Commands:\r\n"
         "  help                          Show this help\r\n"
         "  info                          Kernel, clocks, UID, heap, stacks, flash & Wi-Fi\r\n"
+        "  perf                          Live per-task CPU %, stack HWM & heap telemetry\r\n"
         "  wifi info | scan | init       Inspect BCM43362 radio or scan 2.4 GHz networks\r\n"
         "  wifi join <ssid> [password]   Join Wi-Fi network & save credentials to LittleFS\r\n"
         "  wifi forget                   Disconnect & clear saved Wi-Fi credentials\r\n"
         "  net                           Show LwIP 2.2 IP, gateway, DNS, RSSI & SNTP time\r\n"
+        "  mqtt                          Show MQTT broker, state, CONNACK & TCP status\r\n"
         "  dns <host>                    Resolve hostname via LwIP 2.2 DNS\r\n"
         "  sntp [server]                 Sync UTC/local clock via SNTPv4\r\n"
         "  status                        Door state, sensor reflection, ADC & alerts\r\n"
@@ -202,7 +343,7 @@ void print_info() {
     char buf[768];
     std::snprintf(
         buf, sizeof(buf),
-        "\r\n=== Garadget P1 (FreeRTOS Phase 2B) ===\r\n"
+        "\r\n=== Garadget P1 (FreeRTOS Phase 3) ===\r\n"
         "Firmware     : Garadget Local %s (FreeRTOS %s + LwIP 2.2.1)\r\n"
         "MCU          : STM32F205RGY6 @ %lu Hz (26 MHz HSE)\r\n"
         "Flash Base   : 0x%08lX (Particle DFU preserved at 0x08000000)\r\n"
@@ -210,9 +351,10 @@ void print_info() {
         "SPI2 Flash   : %s (JEDEC=0x%06lX)\r\n"
         "LittleFS     : %s (%lu / %lu blocks used, cfg=%s)\r\n"
         "Wi-Fi / IP   : %s (stage=%s SSID=%.32s IP=%s MAC=%s)\r\n"
+        "Web / MQTT   : http://%s/ (pass=%s) | MQTT=%s\r\n"
         "Uptime       : %lu ms\r\n"
         "Heap Free    : %u B (min ever: %u B)\r\n"
-        "Stack HWM    : wdg=%u, door=%u, usb=%u, btn=%u, wifi=%u words\r\n\r\n",
+        "Stack HWM    : wdg=%u, door=%u, usb=%u, btn=%u, wifi=%u, mqtt=%u words\r\n\r\n",
         garadget::kFirmwareVersion,
         tskKERNEL_VERSION_NUMBER,
         static_cast<unsigned long>(SystemCoreClock),
@@ -229,6 +371,9 @@ void print_info() {
         ns.ssid[0] ? ns.ssid : "-",
         ns.ip,
         ns.mac,
+        ns.ip,
+        g_cfg_mgr.hasAdminPassword() ? "set" : "UNSET (use 'set apass <8+>')",
+        g_mqtt.isConnected() ? "CONNECTED" : (g_cfg_mgr.data().mqttEnabled ? "connecting" : "disabled"),
         static_cast<unsigned long>(now_ms()),
         static_cast<unsigned>(xPortGetFreeHeapSize()),
         static_cast<unsigned>(xPortGetMinimumEverFreeHeapSize()),
@@ -236,12 +381,46 @@ void print_info() {
         static_cast<unsigned>(g_door_task ? uxTaskGetStackHighWaterMark(g_door_task) : 0),
         static_cast<unsigned>(g_usb_task  ? uxTaskGetStackHighWaterMark(g_usb_task)  : 0),
         static_cast<unsigned>(g_btn_task  ? uxTaskGetStackHighWaterMark(g_btn_task)  : 0),
-        static_cast<unsigned>(g_wifi_task ? uxTaskGetStackHighWaterMark(g_wifi_task) : 0));
+        static_cast<unsigned>(g_wifi_task ? uxTaskGetStackHighWaterMark(g_wifi_task) : 0),
+        static_cast<unsigned>(g_mqtt_task ? uxTaskGetStackHighWaterMark(g_mqtt_task) : 0));
     cdc_write(buf);
 }
 
+void print_perf() {
+    TaskStatus_t tasks[12];
+    uint32_t totalRunTime = 0;
+    const UBaseType_t count = uxTaskGetSystemState(tasks, sizeof(tasks) / sizeof(tasks[0]), &totalRunTime);
+    if (totalRunTime == 0u) totalRunTime = 1u;
+
+    cdc_write("\r\nTask             Prio  CPU%    StackFree\r\n"
+              "-----------------------------------------\r\n");
+    for (UBaseType_t i = 0; i < count; ++i) {
+        /* 0.1% resolution using 64-bit math to avoid 32-bit overflow */
+        const uint32_t permille = static_cast<uint32_t>(
+            (static_cast<uint64_t>(tasks[i].ulRunTimeCounter) * 1000ULL) / totalRunTime);
+        char line[80];
+        std::snprintf(line, sizeof(line),
+                      "%-16s %2lu   %3lu.%lu%%   %4u w (%u B)\r\n",
+                      tasks[i].pcTaskName,
+                      static_cast<unsigned long>(tasks[i].uxCurrentPriority),
+                      static_cast<unsigned long>(permille / 10u),
+                      static_cast<unsigned long>(permille % 10u),
+                      static_cast<unsigned>(tasks[i].usStackHighWaterMark),
+                      static_cast<unsigned>(tasks[i].usStackHighWaterMark * sizeof(StackType_t)));
+        cdc_write(line);
+    }
+    char footer[128];
+    std::snprintf(footer, sizeof(footer),
+                  "Heap Free: %u B (min ever: %u B) | RSSI: %ld dBm | TIM5: %lu ticks (10 kHz)\r\n\r\n",
+                  static_cast<unsigned>(xPortGetFreeHeapSize()),
+                  static_cast<unsigned>(xPortGetMinimumEverFreeHeapSize()),
+                  static_cast<long>(garadget_rtos::net_cached_rssi()),
+                  static_cast<unsigned long>(p1_runtime_stats_counter()));
+    cdc_write(footer);
+}
+
 void print_status() {
-    xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+    APP_LOCK();
     const auto st = g_door.status();
     const auto rd = g_door.lastReading();
     const auto tMs = g_door.timeInStatusMs(now_ms());
@@ -251,7 +430,7 @@ void print_status() {
     const uint8_t srt = cfg.sensorThreshold;
     const uint8_t ledb = cfg.ledBrightness;
     const uint8_t leds = cfg.ledStealth;
-    xSemaphoreGive(g_app_mutex);
+    APP_UNLOCK();
 
     char buf[384];
     std::snprintf(
@@ -287,6 +466,8 @@ void handle_command(const char* cmd) {
         print_help();
     } else if (std::strcmp(cmd, "info") == 0) {
         print_info();
+    } else if (std::strcmp(cmd, "perf") == 0 || std::strcmp(cmd, "top") == 0) {
+        print_perf();
     } else if (std::strcmp(cmd, "wifi info") == 0 || std::strcmp(cmd, "wifi") == 0) {
         bcm_wifi_info_t wi;
         bcm_wifi_get_info(&wi);
@@ -339,9 +520,9 @@ void handle_command(const char* cmd) {
         }
         cdc_write("Joining Wi-Fi network & saving to LittleFS...\r\n");
         garadget::DeviceConfig cfgCopy{};
-        xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+        APP_LOCK();
         cfgCopy = g_cfg_mgr.data();
-        xSemaphoreGive(g_app_mutex);
+        APP_UNLOCK();
 
         const bool ok = garadget_rtos::net_wifi_join(ssid, pass, true, cfgCopy);
         if (!ok) {
@@ -372,9 +553,9 @@ void handle_command(const char* cmd) {
     } else if (std::strcmp(cmd, "net") == 0) {
         garadget_rtos::NetStatus ns{};
         garadget_rtos::net_get_status(&ns);
-        char timeBuf[48] = "unsynced";
+        char timeBuf[64] = "unsynced";
         if (ns.timeSynced) {
-            xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+            APP_LOCK();
             const auto& tz = g_cfg_mgr.timezone();
             const int64_t localSec = static_cast<int64_t>(ns.unixTime) +
                                      static_cast<int64_t>(tz.offsetMinutesForUtc(static_cast<time_t>(ns.unixTime))) * 60;
@@ -382,7 +563,7 @@ void handle_command(const char* cmd) {
             const unsigned hh = static_cast<unsigned>(secOfDay / 3600u);
             const unsigned mm = static_cast<unsigned>((secOfDay % 3600u) / 60u);
             const unsigned ss = static_cast<unsigned>(secOfDay % 60u);
-            xSemaphoreGive(g_app_mutex);
+            APP_UNLOCK();
             std::snprintf(timeBuf, sizeof(timeBuf), "epoch=%lu local=%02u:%02u:%02u (via %s)",
                           static_cast<unsigned long>(ns.unixTime), hh, mm, ss, ns.sntpServerIp);
         }
@@ -407,6 +588,29 @@ void handle_command(const char* cmd) {
             static_cast<unsigned long>(ns.ethRx),
             timeBuf);
         cdc_write(buf);
+    } else if (std::strcmp(cmd, "mqtt") == 0) {
+        char tcpStat[64];
+        garadget_rtos::mqtt_tcp_last_status(tcpStat, sizeof(tcpStat));
+        APP_LOCK();
+        const garadget::DeviceConfig cfg = g_cfg_mgr.data();
+        const bool conn = g_mqtt.isConnected();
+        const uint8_t ack = g_mqtt.lastConnAck();
+        APP_UNLOCK();
+        char buf[320];
+        std::snprintf(buf, sizeof(buf),
+                      "MQTT Enabled : %s | Connected: %s (last CONNACK=%u)\r\n"
+                      "Broker       : %s:%u (user=%s, pass=%s, keepalive=%us)\r\n"
+                      "TCP Transport: %s\r\n",
+                      cfg.mqttEnabled ? "YES" : "NO",
+                      conn ? "YES" : "NO",
+                      static_cast<unsigned>(ack),
+                      cfg.mqttHost[0] ? cfg.mqttHost : "(unset)",
+                      static_cast<unsigned>(cfg.mqttPort),
+                      cfg.mqttUser[0] ? cfg.mqttUser : "(none)",
+                      cfg.mqttPass[0] ? "set" : "none",
+                      static_cast<unsigned>(cfg.mqttKeepAliveSec),
+                      tcpStat);
+        cdc_write(buf);
     } else if (std::strncmp(cmd, "dns ", 4) == 0) {
         const char* host = cmd + 4;
         char ip[16];
@@ -422,9 +626,9 @@ void handle_command(const char* cmd) {
         if (std::strncmp(cmd, "sntp ", 5) == 0) {
             std::snprintf(srv, sizeof(srv), "%s", cmd + 5);
         } else {
-            xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+            APP_LOCK();
             std::snprintf(srv, sizeof(srv), "%s", g_cfg_mgr.data().ntpServer);
-            xSemaphoreGive(g_app_mutex);
+            APP_UNLOCK();
         }
         if (srv[0] == '\0') {
             cdc_write("No NTP server configured. Use 'set ntp <ip>' or 'sntp <ip>'.\r\n");
@@ -452,9 +656,13 @@ void handle_command(const char* cmd) {
         cdc_write(buf);
     } else if (std::strcmp(cmd, "wifi scan") == 0) {
         cdc_write("Scanning 2.4 GHz Wi-Fi networks (~3.5s)...\r\n");
-        const int n = bcm_wifi_scan(g_scan_results,
-                                    sizeof(g_scan_results) / sizeof(g_scan_results[0]),
-                                    3500);
+        constexpr size_t kMaxScan = 24;
+        auto* results = static_cast<bcm_scan_result_t*>(pvPortMalloc(sizeof(bcm_scan_result_t) * kMaxScan));
+        if (!results) {
+            cdc_write("ERROR: out of heap for Wi-Fi scan\r\n");
+            return;
+        }
+        const int n = bcm_wifi_scan(results, kMaxScan, 3500);
         if (n < 0) {
             cdc_write("ERROR: Wi-Fi scan failed (check 'wifi info')\r\n");
         } else if (n == 0) {
@@ -465,7 +673,7 @@ void handle_command(const char* cmd) {
                           "  RSSI  CH  SEC   BSSID              SSID\r\n", n);
             cdc_write(line);
             for (int i = 0; i < n; ++i) {
-                const auto& r = g_scan_results[i];
+                const auto& r = results[i];
                 std::snprintf(line, sizeof(line),
                               "  %4d  %2u  %-4s  %02X:%02X:%02X:%02X:%02X:%02X  %.32s\r\n",
                               static_cast<int>(r.rssi),
@@ -477,13 +685,14 @@ void handle_command(const char* cmd) {
                 cdc_write(line);
             }
         }
+        vPortFree(results);
     } else if (std::strcmp(cmd, "status") == 0) {
         print_status();
     } else if (std::strcmp(cmd, "scan") == 0) {
-        xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+        APP_LOCK();
         const auto rd = g_door.forceScan(now_ms());
         const auto st = g_door.status();
-        xSemaphoreGive(g_app_mutex);
+        APP_UNLOCK();
         char buf[160];
         std::snprintf(buf, sizeof(buf),
                       "Scan => status=%s, reflection=%u%%, brightness=%u%%, rawADC=%u\r\n",
@@ -500,20 +709,20 @@ void handle_command(const char* cmd) {
         else if (std::strcmp(cmd, "stop") == 0)   dc = garadget::DoorCommand::Stop;
         else                                      dc = garadget::DoorCommand::Toggle;
 
-        xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+        APP_LOCK();
         const bool ok = g_door.executeCommand(dc, now_ms());
-        xSemaphoreGive(g_app_mutex);
+        APP_UNLOCK();
         cdc_write(ok ? "Command accepted\r\n" : "Command rejected (busy)\r\n");
     } else if (std::strcmp(cmd, "config") == 0) {
         char uid[25];
         p1_unique_id_hex(uid);
         garadget_rtos::NetStatus ns{};
         garadget_rtos::net_get_status(&ns);
-        xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+        APP_LOCK();
         const bool ok = g_cfg_mgr.toJson(g_cli_json_buf, sizeof(g_cli_json_buf),
                                          uid, "FreeRTOS " tskKERNEL_VERSION_NUMBER,
                                          ns.ssid, ns.ip, ns.mac);
-        xSemaphoreGive(g_app_mutex);
+        APP_UNLOCK();
         if (ok) {
             cdc_write(g_cli_json_buf);
             cdc_write("\r\n");
@@ -537,7 +746,7 @@ void handle_command(const char* cmd) {
         key[klen] = '\0';
         const char* val = sp + 1;
 
-        xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+        APP_LOCK();
         const int rc = g_cfg_mgr.setParam(key, val, garadget::ConfigScope::Full);
         bool saved = true;
         if (rc > 0) {
@@ -546,16 +755,20 @@ void handle_command(const char* cmd) {
             saved = g_cfg_mgr.save(g_fs_storage);
             g_alerts.onConfigUpdated(now_ms());
             const garadget::DeviceConfig cfgSnap = g_cfg_mgr.data();
-            xSemaphoreGive(g_app_mutex);
+            APP_UNLOCK();
             if (std::strcmp(key, "ipm") == 0 || std::strcmp(key, "sip") == 0 ||
                 std::strcmp(key, "smask") == 0 || std::strcmp(key, "sgw") == 0 ||
                 std::strcmp(key, "sdns") == 0) {
                 garadget_rtos::net_apply_ip_config(cfgSnap);
+            } else if (std::strcmp(key, "ntp") == 0) {
+                std::snprintf(g_last_ntp_server, sizeof(g_last_ntp_server), "%s", cfgSnap.ntpServer);
+                garadget_rtos::net_request_sntp_sync();
             }
+            g_mqtt_reconfig_pending = true;
             cdc_write(saved ? "Updated & saved to LittleFS\r\n" : "Updated (WARNING: LittleFS save failed)\r\n");
             return;
         }
-        xSemaphoreGive(g_app_mutex);
+        APP_UNLOCK();
 
         if (rc < 0) {
             cdc_write("ERROR: invalid key or value\r\n");
@@ -565,12 +778,12 @@ void handle_command(const char* cmd) {
             cdc_write(saved ? "Updated & saved to LittleFS\r\n" : "Updated (WARNING: LittleFS save failed)\r\n");
         }
     } else if (std::strcmp(cmd, "defaults") == 0) {
-        xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+        APP_LOCK();
         g_cfg_mgr.resetDefaults();
         g_door_hw.setMaxRelayPulseMs(g_cfg_mgr.data().relayTimeMs + 50u);
         g_door_hw.configureSensorMode(static_cast<garadget::SensorMode>(g_cfg_mgr.data().sensorMode));
         const bool saved = g_cfg_mgr.save(g_fs_storage);
-        xSemaphoreGive(g_app_mutex);
+        APP_UNLOCK();
         cdc_write(saved ? "Reset to defaults & saved to LittleFS\r\n" : "Reset (WARNING: save failed)\r\n");
     } else if (std::strcmp(cmd, "flash") == 0) {
         uint32_t used = 0, total = 0;
@@ -648,28 +861,30 @@ void door_task(void* arg) {
     /* Initialize SPI2 flash, LittleFS, config, and door hardware inside RTOS context */
     sflash_init();
     if (garadget_rtos::fs_init()) {
-        xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+        APP_LOCK();
         g_config_loaded_from_fs = g_cfg_mgr.load(g_fs_storage);
         if (!g_config_loaded_from_fs) {
             g_cfg_mgr.save(g_fs_storage);
         }
-        xSemaphoreGive(g_app_mutex);
+        APP_UNLOCK();
     } else {
         g_cfg_mgr.resetDefaults();
     }
 
-    xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+    APP_LOCK();
+    g_last_mqtt_hash = hash_mqtt_cfg(g_cfg_mgr.data());
+    std::snprintf(g_last_ntp_server, sizeof(g_last_ntp_server), "%s", g_cfg_mgr.data().ntpServer);
     g_door_hw.setMaxRelayPulseMs(g_cfg_mgr.data().relayTimeMs + 50u);
     g_door_hw.init(static_cast<garadget::SensorMode>(g_cfg_mgr.data().sensorMode));
     g_door.setStatusCallback(on_door_status_changed, nullptr);
     g_alerts.setCallback(on_alert_fired, nullptr);
     g_door.init(now_ms());
     g_alerts.onInit(g_door.status(), now_ms());
-    xSemaphoreGive(g_app_mutex);
+    APP_UNLOCK();
 
     uint32_t tick_idx = 0;
     for (;;) {
-        xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+        APP_LOCK();
         const uint32_t t = now_ms();
         g_door.tick(t);
         const bool timeValid = garadget_rtos::net_time_valid();
@@ -685,10 +900,18 @@ void door_task(void* arg) {
         const auto st = g_door.status();
         const uint8_t stealth = g_cfg_mgr.data().ledStealth;
         const uint8_t bright = g_cfg_mgr.data().ledBrightness;
-        xSemaphoreGive(g_app_mutex);
+        APP_UNLOCK();
 
         if (!p1_button_pressed()) {
             update_status_led(tick_idx, st, stealth, bright);
+        }
+        if (g_reboot_pending && static_cast<int32_t>(now_ms() - g_reboot_at_ms) >= 0) {
+            APP_LOCK();
+            const bool busy = g_door.isClickSequenceBusy();
+            APP_UNLOCK();
+            if (!busy || static_cast<int32_t>(now_ms() - g_reboot_at_ms) >= 12000) {
+                p1_reboot();
+            }
         }
         ++tick_idx;
         vTaskDelay(pdMS_TO_TICKS(50));
@@ -711,7 +934,8 @@ void usb_task(void* arg) {
     bool greeted = false;
 
     for (;;) {
-        tud_task_ext(10, false);
+        /* USB IRQ wakes tud_task_ext immediately on RX/TX; 100ms timeout cuts idle wakeups 10x */
+        tud_task_ext(100, false);
 
         if (tud_cdc_connected()) {
             if (!greeted) {
@@ -772,19 +996,84 @@ void wifi_task(void* arg) {
     vTaskDelay(pdMS_TO_TICKS(450));
 
     garadget::DeviceConfig cfgCopy{};
-    xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+    APP_LOCK();
     cfgCopy = g_cfg_mgr.data();
-    xSemaphoreGive(g_app_mutex);
+    APP_UNLOCK();
 
     garadget_rtos::net_init(cfgCopy);
 
     for (;;) {
-        xSemaphoreTake(g_app_mutex, portMAX_DELAY);
-        cfgCopy = g_cfg_mgr.data();
-        xSemaphoreGive(g_app_mutex);
-
+        /* Never take APP_LOCK() here so SDIO RX polling cannot stall behind MQTT/HTTP/LittleFS */
         garadget_rtos::net_poll(cfgCopy);
-        vTaskDelay(pdMS_TO_TICKS(5));
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+}
+
+void mqtt_task(void* arg) {
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(800));
+
+    g_wifi_mgr.cacheSystemInfo();
+    garadget_rtos::mqtt_set_io_yield_hooks(mqtt_pre_io_unlock, mqtt_post_io_lock);
+    g_mqtt.setHooks(on_config_saved, on_system_action, nullptr);
+    g_mqtt.init(now_ms());
+
+    garadget_rtos::WebServerContext wctx{};
+    wctx.config         = &g_cfg_mgr;
+    wctx.storage        = &g_fs_storage;
+    wctx.door           = &g_door;
+    wctx.alerts         = &g_alerts;
+    wctx.wifi           = &g_wifi_mgr;
+    wctx.mqtt           = &g_mqtt;
+    wctx.appMutex       = g_app_mutex;
+    wctx.onConfigSaved  = on_config_saved;
+    wctx.onSystemAction = on_system_action;
+    wctx.hookCtx        = nullptr;
+    garadget_rtos::web_server_start(wctx);
+
+    for (;;) {
+        if (g_mqtt_reconfig_pending) {
+            g_mqtt_reconfig_pending = false;
+            APP_LOCK();
+            g_mqtt.reconfigure(now_ms());
+            APP_UNLOCK();
+        }
+        if (g_mqtt_rediscover_pending) {
+            g_mqtt_rediscover_pending = false;
+            APP_LOCK();
+            g_mqtt.triggerDiscoveryRefresh();
+            APP_UNLOCK();
+        }
+        if (g_mqtt_cfg_pub_pending) {
+            g_mqtt_cfg_pub_pending = false;
+            APP_LOCK();
+            g_mqtt.publishConfig();
+            APP_UNLOCK();
+        }
+        if (g_mqtt_status_pub_pending) {
+            g_mqtt_status_pub_pending = false;
+            APP_LOCK();
+            g_mqtt.publishStatus(now_ms());
+            APP_UNLOCK();
+        }
+        if (g_mqtt_alert_pub_pending) {
+            APP_LOCK();
+            g_mqtt_alert_pub_pending = false;
+            std::snprintf(g_mqtt_alert_copy, sizeof(g_mqtt_alert_copy), "%s", g_pending_alert_json);
+            g_mqtt.publishAlert(g_mqtt_alert_copy);
+            APP_UNLOCK();
+        }
+        APP_LOCK();
+        const bool busy = g_door.isClickSequenceBusy();
+        g_mqtt_sntp_cfg_snap = g_cfg_mgr.data();
+        if (!busy) {
+            g_mqtt.tick(now_ms());
+        }
+        APP_UNLOCK();
+        if (!busy) {
+            garadget_rtos::net_sntp_tick(g_mqtt_sntp_cfg_snap);
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
 }
 
@@ -799,7 +1088,7 @@ int main() {
     p1_usb_init();
     p1_heap_prime();
 
-    g_app_mutex = xSemaphoreCreateMutexStatic(&g_app_mutex_buf);
+    g_app_mutex = xSemaphoreCreateRecursiveMutexStatic(&g_app_mutex_buf);
 
     g_wdg_task = xTaskCreateStatic(
         watchdog_task, "watchdog",
@@ -824,7 +1113,12 @@ int main() {
     g_wifi_task = xTaskCreateStatic(
         wifi_task, "wifi",
         sizeof(g_wifi_stack) / sizeof(g_wifi_stack[0]), nullptr,
-        3, g_wifi_stack, &g_wifi_tcb);
+        4, g_wifi_stack, &g_wifi_tcb);
+
+    g_mqtt_task = xTaskCreateStatic(
+        mqtt_task, "mqtt",
+        sizeof(g_mqtt_stack) / sizeof(g_mqtt_stack[0]), nullptr,
+        3, g_mqtt_stack, &g_mqtt_tcb);
 
     vTaskStartScheduler();
     p1_enter_dfu();

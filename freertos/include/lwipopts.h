@@ -21,8 +21,8 @@
 
 #define LWIP_NETCONN                    1
 #define LWIP_SOCKET                     1
-#define LWIP_COMPAT_SOCKETS             1
-#define LWIP_POSIX_SOCKETS_IO_NAMES     0 /* Avoids open/read/write macro collisions with LittleFS/C++ */
+#define LWIP_COMPAT_SOCKETS             0
+#define LWIP_POSIX_SOCKETS_IO_NAMES     0
 #define LWIP_SO_RCVTIMEO                1
 #define LWIP_SO_SNDTIMEO                1
 #define LWIP_SO_LINGER                  1
@@ -43,7 +43,7 @@
 
 #define MEMP_NUM_PBUF                   12
 #define MEMP_NUM_UDP_PCB                6
-#define MEMP_NUM_TCP_PCB                8
+#define MEMP_NUM_TCP_PCB                12
 #define MEMP_NUM_TCP_PCB_LISTEN         4
 #define MEMP_NUM_TCP_SEG                16
 #define MEMP_NUM_NETBUF                 8
@@ -67,7 +67,7 @@
 
 /* LwIP FreeRTOS threads & mailboxes */
 #define TCPIP_THREAD_NAME               "lwip_tcpip"
-#define TCPIP_THREAD_STACKSIZE          512
+#define TCPIP_THREAD_STACKSIZE          384
 #define TCPIP_THREAD_PRIO               4
 #define TCPIP_MBOX_SIZE                 16
 #define DEFAULT_THREAD_STACKSIZE        384
@@ -80,5 +80,7 @@
 /* Disable stats/debug bloat in release builds */
 #define LWIP_STATS                      0
 #define LWIP_DEBUG                      0
-#define LWIP_PROVIDE_ERRNO              1
+/* Do NOT define LWIP_PROVIDE_ERRNO (lwip/errno.h checks #ifdef, not #if!):
+ * use newlib's <errno.h> so LwIP and application code share one errno & EINPROGRESS. */
+#define LWIP_ERRNO_STDINCLUDE           1
 #define LWIP_TIMEVAL_PRIVATE            0

@@ -8,27 +8,56 @@ namespace garadget {
 bool Timezone::parseOffsetHours(const char* str, int16_t& outMinutes) {
     if (!str || str[0] == '\0') return false;
     size_t pos = 0;
-    if (str[pos] == '+' || str[pos] == '-') {
+    int32_t sign = 1;
+    if (str[pos] == '+') {
+        pos++;
+    } else if (str[pos] == '-') {
+        sign = -1;
         pos++;
     }
     if (str[pos] == '0' && (str[pos + 1] == 'x' || str[pos + 1] == 'X')) {
         return false;
     }
-    bool hasDigit = false;
-    bool hasDot = false;
-    while (str[pos] != '\0') {
-        char c = str[pos];
-        if (c >= '0' && c <= '9') {
-            hasDigit = true;
-            pos++;
-        } else if (c == '.' && !hasDot) {
-            hasDot = true;
-            pos++;
+
+    int32_t wholeHours = 0;
+    size_t intDigits = 0;
+    while (str[pos] >= '0' && str[pos] <= '9') {
+        if (intDigits < 3) {
+            wholeHours = wholeHours * 10 + (str[pos] - '0');
         } else {
-            break;
+            return false;
         }
+        intDigits++;
+        pos++;
     }
-    if (!hasDigit) return false;
+    if (intDigits == 0) return false;
+
+    int32_t extraMins = 0;
+    if (str[pos] == '.') {
+        pos++;
+        int32_t frac10000 = 0;
+        int32_t scale = 1000;
+        while (str[pos] >= '0' && str[pos] <= '9') {
+            if (scale > 0) {
+                frac10000 += (str[pos] - '0') * scale;
+                scale /= 10;
+            }
+            pos++;
+        }
+        extraMins = (frac10000 * 60 + 5000) / 10000;
+    } else if (str[pos] == ':') {
+        /* Also accept standard HH:MM offsets such as "+10:00" or "-05:30" */
+        pos++;
+        if (str[pos] < '0' || str[pos] > '9' || str[pos + 1] < '0' || str[pos + 1] > '9') {
+            return false;
+        }
+        extraMins = (str[pos] - '0') * 10 + (str[pos + 1] - '0');
+        if (extraMins >= 60) {
+            return false;
+        }
+        pos += 2;
+    }
+
     // Allow optional single trailing disambiguation letter (e.g., "-7.00A")
     if (str[pos] != '\0') {
         char trailing = str[pos];
@@ -37,10 +66,8 @@ bool Timezone::parseOffsetHours(const char* str, int16_t& outMinutes) {
             return false;
         }
     }
-    char* endPtr = nullptr;
-    double hours = std::strtod(str, &endPtr);
-    if (endPtr == str) return false;
-    int32_t mins = static_cast<int32_t>(hours >= 0.0 ? (hours * 60.0 + 0.5) : (hours * 60.0 - 0.5));
+
+    int32_t mins = sign * (wholeHours * 60 + extraMins);
     if (mins < -780 || mins > 840) {
         return false;
     }
