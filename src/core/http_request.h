@@ -70,7 +70,9 @@ public:
 
             if (std::strcmp(method_, "POST") == 0 &&
                 (std::strcmp(path_, "/api/ota") == 0 ||
-                 std::strncmp(path_, "/api/ota/", 9) == 0 ||
+                 std::strcmp(path_, "/api/ota/begin") == 0 ||
+                 std::strcmp(path_, "/api/ota/chunk") == 0 ||
+                 std::strcmp(path_, "/api/ota/finish") == 0 ||
                  std::strcmp(path_, "/api/tls/ca") == 0)) {
                 isOtaStream_ = true;
                 status_ = Status::Ready;

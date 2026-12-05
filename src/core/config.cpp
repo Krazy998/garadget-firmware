@@ -510,15 +510,22 @@ int ConfigManager::setParam(const char* key, const char* value, ConfigScope scop
     }
 
     if (std::strcmp(key, "mqts") == 0 || std::strcmp(key, "mqinsec") == 0 ||
-        std::strcmp(key, "htpo") == 0 || std::strcmp(key, "htps") == 0) {
+        std::strcmp(key, "htpo") == 0 || std::strcmp(key, "htps") == 0 ||
+        std::strcmp(key, "upchk") == 0 || std::strcmp(key, "upbeta") == 0 ||
+        std::strcmp(key, "otaunsig") == 0) {
         if (!allowFull) return -1;
         if (!parseIntStrict(value, num) || (num != 0 && num != 1)) return -1;
-        const uint8_t bit = (std::strcmp(key, "mqts") == 0)    ? DeviceConfig::kTlsFlagMqtt
-                          : (std::strcmp(key, "mqinsec") == 0) ? DeviceConfig::kTlsFlagMqttInsecure
-                          : (std::strcmp(key, "htps") == 0)    ? DeviceConfig::kTlsFlagHttpsEnable
-                          : DeviceConfig::kTlsFlagHttpsOnly;
-        uint8_t next = num ? static_cast<uint8_t>(cfg_.tlsFlags | bit)
-                           : static_cast<uint8_t>(cfg_.tlsFlags & ~bit);
+        const bool isInverted = (std::strcmp(key, "upchk") == 0);
+        const uint8_t bit = (std::strcmp(key, "mqts") == 0)     ? DeviceConfig::kTlsFlagMqtt
+                          : (std::strcmp(key, "mqinsec") == 0)  ? DeviceConfig::kTlsFlagMqttInsecure
+                          : (std::strcmp(key, "htps") == 0)     ? DeviceConfig::kTlsFlagHttpsEnable
+                          : (std::strcmp(key, "htpo") == 0)     ? DeviceConfig::kTlsFlagHttpsOnly
+                          : (std::strcmp(key, "upchk") == 0)    ? DeviceConfig::kTlsFlagUpdateCheckOff
+                          : (std::strcmp(key, "upbeta") == 0)   ? DeviceConfig::kTlsFlagUpdateBeta
+                          : DeviceConfig::kTlsFlagOtaUnsigned;
+        const bool setBit = isInverted ? (num == 0) : (num != 0);
+        uint8_t next = setBit ? static_cast<uint8_t>(cfg_.tlsFlags | bit)
+                              : static_cast<uint8_t>(cfg_.tlsFlags & ~bit);
         /* Disabling HTTPS also clears HTTP->HTTPS redirect so user is never locked out */
         if (bit == DeviceConfig::kTlsFlagHttpsEnable && num == 0) {
             next = static_cast<uint8_t>(next & ~DeviceConfig::kTlsFlagHttpsOnly);
@@ -682,6 +689,9 @@ bool ConfigManager::toJson(char* out, size_t outCap,
     w.keyUInt("mqinsec", (cfg_.tlsFlags & DeviceConfig::kTlsFlagMqttInsecure) ? 1u : 0u);
     w.keyUInt("htps", (cfg_.tlsFlags & DeviceConfig::kTlsFlagHttpsEnable) ? 1u : 0u);
     w.keyUInt("htpo", (cfg_.tlsFlags & DeviceConfig::kTlsFlagHttpsOnly) ? 1u : 0u);
+    w.keyUInt("upchk", (cfg_.tlsFlags & DeviceConfig::kTlsFlagUpdateCheckOff) ? 0u : 1u);
+    w.keyUInt("upbeta", (cfg_.tlsFlags & DeviceConfig::kTlsFlagUpdateBeta) ? 1u : 0u);
+    w.keyUInt("otaunsig", (cfg_.tlsFlags & DeviceConfig::kTlsFlagOtaUnsigned) ? 1u : 0u);
     w.endObject();
     return !w.truncated();
 }

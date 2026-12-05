@@ -1,0 +1,47 @@
+name: Upstream Dependency Watcher (FreeRTOS Stack)
+
+on:
+  schedule:
+    - cron: "0 3 * * 1" # Weekly Monday 03:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check-upstream-deps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check latest upstream FreeRTOS / mbedTLS / LwIP / LittleFS / TinyUSB / HAL releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_BODY_OUT: ${{ runner.temp }}/pr_body.md
+          PR_TITLE_OUT: ${{ runner.temp }}/pr_title.txt
+        run: python3 scripts/check-upstream-deps.py
+
+      - name: Open Pull Request if dependencies changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git diff --quiet scripts/setup-freertos-deps.sh; then
+            echo "No updates needed."
+            exit 0
+          fi
+          BRANCH="deps/freertos-$(date -u +%Y%m%d)"
+          TITLE="$(cat "${{ runner.temp }}/pr_title.txt")"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "${BRANCH}"
+          git add scripts/setup-freertos-deps.sh
+          git commit -m "${TITLE}"
+          git push -u origin "${BRANCH}" --force
+          gh pr create \
+            --base "${{ github.ref_name }}" \
+            --head "${BRANCH}" \
+            --title "${TITLE}" \
+            --body-file "${{ runner.temp }}/pr_body.md"

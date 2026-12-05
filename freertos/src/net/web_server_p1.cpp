@@ -2,6 +2,7 @@
 #include "fs_p1.h"
 #include "net_p1.h"
 #include "ota_p1.h"
+#include "ota_pubkey.h"
 #include "p1_board.h"
 #include "softap_portal_html.h"
 #include "tls_p1.h"
@@ -499,39 +500,97 @@ bool handle_client(HttpConn& conn, bool isHttps) {
         }
     }
 
+    if (std::strcmp(method, "GET") == 0 && std::strcmp(path, "/api/ota/info") == 0) {
+        garadget_ota_ctrl_t ctrl{};
+        const bool hasCtrl = ota_read_ctrl(&ctrl);
+        char backVer[16] = {};
+        const bool hasBack = ota_has_valid_backup(backVer);
+        xSemaphoreTakeRecursive(g_ctx.appMutex, portMAX_DELAY);
+        const uint8_t tf = g_ctx.config->data().tlsFlags;
+        xSemaphoreGiveRecursive(g_ctx.appMutex);
+
+        garadget::JsonWriter w(g_resp_buf, sizeof(g_resp_buf));
+        w.beginObject();
+        w.keyString("ver", garadget::kFirmwareVersion);
+        w.keyString("sigAlgo", "ECDSA P-256");
+        w.keyString("keyId", GARADGET_OTA_PUBKEY_ID);
+        w.keyString("state", hasCtrl ? ota_state_str(ctrl.state) : "idle");
+        w.keyUInt("stagedSize", hasCtrl ? ctrl.image_size : 0u);
+        w.keyBool("hasBackup", hasBack);
+        w.keyString("backupVer", backVer);
+        w.keyBool("upchk", (tf & garadget::DeviceConfig::kTlsFlagUpdateCheckOff) == 0);
+        w.keyBool("upbeta", (tf & garadget::DeviceConfig::kTlsFlagUpdateBeta) != 0);
+        w.keyBool("otaunsig", (tf & garadget::DeviceConfig::kTlsFlagOtaUnsigned) != 0);
+        w.endObject();
+        send_text_response(conn, 200, "OK", "application/json", w.c_str(), w.length());
+        return conn.keepAlive;
+    }
+
+    if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/ota/rollback") == 0) {
+        conn.keepAlive = false;
+        char errBuf[40] = {};
+        if (!ota_request_rollback(errBuf, sizeof(errBuf))) {
+            char errJson[96];
+            std::snprintf(errJson, sizeof(errJson), "{\"ok\":false,\"error\":\"%s\"}",
+                          errBuf[0] ? errBuf : "rollback_failed");
+            send_text_response(conn, 400, "Bad Request", "application/json", errJson, std::strlen(errJson));
+            return false;
+        }
+        const char* resp = "{\"ok\":true,\"rebooting\":true}";
+        send_text_response(conn, 200, "OK", "application/json", resp, std::strlen(resp));
+        if (g_ctx.onSystemAction) {
+            g_ctx.onSystemAction("ota-reboot", g_ctx.hookCtx);
+        }
+        return false;
+    }
+
     if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/ota/begin") == 0) {
         const size_t cl = g_req_parser.contentLength();
-        constexpr size_t kHdrSize = sizeof(garadget_ota_header_t);
-        if (cl != kHdrSize) {
+        constexpr size_t kHdrV1 = sizeof(garadget_ota_header_t);
+        constexpr size_t kHdrV2 = sizeof(garadget_ota_header_v2_t);
+        if (cl != kHdrV1 && cl != kHdrV2) {
             conn.keepAlive = false;
             const char* err = "{\"ok\":false,\"error\":\"invalid_ota_header_size\"}";
             send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
             return false;
         }
-        garadget_ota_header_t hdr{};
-        uint8_t* hdrBytes = reinterpret_cast<uint8_t*>(&hdr);
+        garadget_ota_header_v2_t hdrV2{};
+        uint8_t* hdrBytes = reinterpret_cast<uint8_t*>(&hdrV2);
         size_t hdrGot = 0;
         if (leftoverLen > 0u) {
-            const size_t take = (leftoverLen < kHdrSize) ? leftoverLen : kHdrSize;
+            const size_t take = (leftoverLen < cl) ? leftoverLen : cl;
             std::memcpy(hdrBytes, leftover, take);
             hdrGot = take;
         }
         const uint32_t dl = tick_ms() + 4000u;
-        while (hdrGot < kHdrSize && static_cast<int32_t>(dl - tick_ms()) > 0) {
-            const int n = conn_recv(conn, hdrBytes + hdrGot, kHdrSize - hdrGot);
+        while (hdrGot < cl && static_cast<int32_t>(dl - tick_ms()) > 0) {
+            const int n = conn_recv(conn, hdrBytes + hdrGot, cl - hdrGot);
             if (n <= 0) break;
             hdrGot += static_cast<size_t>(n);
         }
-        if (hdrGot != kHdrSize || !garadget_ota_validate_header(&hdr)) {
+        if (hdrGot != cl) {
             conn.keepAlive = false;
-            const char* err = "{\"ok\":false,\"error\":\"invalid_ota_header\"}";
+            const char* err = "{\"ok\":false,\"error\":\"incomplete_ota_header\"}";
             send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
             return false;
         }
-        if (!ota_stage_begin(&hdr)) {
+
+        /* Online updates ALWAYS require a valid ECDSA P-256 signature; offline uploads require it unless otaunsig=1 */
+        size_t srcLen = 0;
+        const char* srcHdr = garadget::findHttpHeaderValue(reqBuf, hdrLen, "x-ota-source", &srcLen);
+        const bool isOnline = (srcHdr && srcLen == 6u && std::strncmp(srcHdr, "online", 6) == 0);
+        xSemaphoreTakeRecursive(g_ctx.appMutex, portMAX_DELAY);
+        const bool allowUnsignedOffline = (g_ctx.config->data().tlsFlags & garadget::DeviceConfig::kTlsFlagOtaUnsigned) != 0;
+        xSemaphoreGiveRecursive(g_ctx.appMutex);
+        const bool requireSigned = isOnline || !allowUnsignedOffline;
+
+        char errBuf[40] = {};
+        if (!ota_stage_begin_v2(&hdrV2, requireSigned, errBuf, sizeof(errBuf))) {
             conn.keepAlive = false;
-            const char* err = "{\"ok\":false,\"error\":\"ota_stage_init_failed\"}";
-            send_text_response(conn, 500, "Internal Server Error", "application/json", err, std::strlen(err));
+            char errJson[96];
+            std::snprintf(errJson, sizeof(errJson), "{\"ok\":false,\"error\":\"%s\"}",
+                          errBuf[0] ? errBuf : "invalid_ota_header");
+            send_text_response(conn, 400, "Bad Request", "application/json", errJson, std::strlen(errJson));
             return false;
         }
         const char* ok = "{\"ok\":true}";
@@ -652,28 +711,44 @@ bool handle_client(HttpConn& conn, bool isHttps) {
             return conn_recv(conn, dst, want);
         };
 
-        /* 1. Read and validate 64-byte garadget_ota_header_t */
-        garadget_ota_header_t hdr{};
-        uint8_t* hdrBytes = reinterpret_cast<uint8_t*>(&hdr);
+        /* 1. Read 64-byte base header (and optional 64-byte ECDSA P-256 v2 signature) */
+        garadget_ota_header_v2_t hdrV2{};
+        uint8_t* hdrBytes = reinterpret_cast<uint8_t*>(&hdrV2);
         size_t hdrGot = 0;
         while (hdrGot < kHdrSize) {
             const int n = read_stream(hdrBytes + hdrGot, kHdrSize - hdrGot);
             if (n <= 0) break;
             hdrGot += static_cast<size_t>(n);
         }
-        if (hdrGot != kHdrSize ||
-            !garadget_ota_validate_header(&hdr) ||
-            (hdr.image_size + kHdrSize) != cl) {
+        if (hdrGot != kHdrSize || !garadget_ota_validate_header(&hdrV2.base)) {
             const char* err = "{\"ok\":false,\"error\":\"invalid_ota_header\"}";
             send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
             return false;
         }
-
-        if (!ota_stage_begin(&hdr)) {
-            const char* err = "{\"ok\":false,\"error\":\"ota_stage_init_failed\"}";
-            send_text_response(conn, 500, "Internal Server Error", "application/json", err, std::strlen(err));
+        const size_t fullHdrSize = hdrV2.base.header_size;
+        while (hdrGot < fullHdrSize) {
+            const int n = read_stream(hdrBytes + hdrGot, fullHdrSize - hdrGot);
+            if (n <= 0) break;
+            hdrGot += static_cast<size_t>(n);
+        }
+        if (hdrGot != fullHdrSize || (hdrV2.base.image_size + fullHdrSize) != cl) {
+            const char* err = "{\"ok\":false,\"error\":\"invalid_ota_size\"}";
+            send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
             return false;
         }
+
+        xSemaphoreTakeRecursive(g_ctx.appMutex, portMAX_DELAY);
+        const bool requireSigned = (g_ctx.config->data().tlsFlags & garadget::DeviceConfig::kTlsFlagOtaUnsigned) == 0;
+        xSemaphoreGiveRecursive(g_ctx.appMutex);
+        char beginErr[40] = {};
+        if (!ota_stage_begin_v2(&hdrV2, requireSigned, beginErr, sizeof(beginErr))) {
+            char errJson[96];
+            std::snprintf(errJson, sizeof(errJson), "{\"ok\":false,\"error\":\"%s\"}",
+                          beginErr[0] ? beginErr : "ota_stage_init_failed");
+            send_text_response(conn, 400, "Bad Request", "application/json", errJson, std::strlen(errJson));
+            return false;
+        }
+        const garadget_ota_header_t& hdr = hdrV2.base;
 
         /* 2. Stream raw firmware payload into SPI2 staging flash (reusing g_resp_buf as 1 KB rx buffer) */
         uint8_t* streamBuf = reinterpret_cast<uint8_t*>(g_resp_buf);

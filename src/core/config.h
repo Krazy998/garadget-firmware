@@ -63,12 +63,15 @@ struct DeviceConfig {
     uint8_t ledStealth;              // leds: 0 = normal, 1 = stealth (LED off)
     uint8_t ledBrightness;           // ledb: 0..100 % brightness when not in stealth mode
 
-    // TLS / HTTPS / MQTTS flags (reuses former 0-initialized ledPad byte -> 100% v4 binary compatible)
-    static constexpr uint8_t kTlsFlagMqtt         = 1u << 0; // mqts: MQTTS (TLS) enabled
-    static constexpr uint8_t kTlsFlagMqttInsecure = 1u << 1; // mqinsec: allow self-signed broker (skip CA verify)
-    static constexpr uint8_t kTlsFlagHttpsOnly    = 1u << 2; // htpo: redirect HTTP port 80 -> HTTPS port 443
-    static constexpr uint8_t kTlsFlagHttpsEnable  = 1u << 3; // htps: opt-in HTTPS server (port 443) enabled
-    static constexpr uint8_t kTlsFlagMask         = 0x0Fu;
+    // TLS / HTTPS / MQTTS / OTA flags (reuses former 0-initialized ledPad byte -> 100% v4 binary compatible)
+    static constexpr uint8_t kTlsFlagMqtt           = 1u << 0; // mqts: MQTTS (TLS) enabled
+    static constexpr uint8_t kTlsFlagMqttInsecure   = 1u << 1; // mqinsec: allow self-signed broker (skip CA verify)
+    static constexpr uint8_t kTlsFlagHttpsOnly      = 1u << 2; // htpo: redirect HTTP port 80 -> HTTPS port 443
+    static constexpr uint8_t kTlsFlagHttpsEnable    = 1u << 3; // htps: opt-in HTTPS server (port 443) enabled
+    static constexpr uint8_t kTlsFlagUpdateCheckOff = 1u << 4; // upchk=0: disable online GitHub update checks (0=enabled)
+    static constexpr uint8_t kTlsFlagUpdateBeta     = 1u << 5; // upbeta: 0=Stable channel, 1=Beta channel
+    static constexpr uint8_t kTlsFlagOtaUnsigned    = 1u << 6; // otaunsig: allow unsigned offline manual .bin uploads
+    static constexpr uint8_t kTlsFlagMask           = 0x7Fu;
     uint8_t tlsFlags;
 
     uint32_t crc32;

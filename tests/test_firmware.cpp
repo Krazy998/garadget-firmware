@@ -1125,17 +1125,23 @@ void testHttpRequestParser() {
     assert(caConsumed == p.headerLen());
     assert(verifyCsrfProtection(p.rawHeaders(), p.headerLen(), "POST", "/api/tls/ca"));
 
-    // 9. TLS config flags (mqts, mqinsec, htps, htpo) require Full scope and round-trip via JSON
+    // 9. TLS & OTA config flags require Full scope and round-trip via JSON
     ConfigManager tlsCfg;
     tlsCfg.resetDefaults();
     assert(tlsCfg.setParam("mqts", "1", ConfigScope::Operational) == -1);
     assert(tlsCfg.setParam("mqinsec", "1", ConfigScope::Operational) == -1);
     assert(tlsCfg.setParam("htps", "1", ConfigScope::Operational) == -1);
     assert(tlsCfg.setParam("htpo", "1", ConfigScope::Operational) == -1);
+    assert(tlsCfg.setParam("upchk", "0", ConfigScope::Operational) == -1);
+    assert(tlsCfg.setParam("upbeta", "1", ConfigScope::Operational) == -1);
+    assert(tlsCfg.setParam("otaunsig", "1", ConfigScope::Operational) == -1);
     assert(tlsCfg.setParam("mqts", "1", ConfigScope::Full) == 1);
     assert(tlsCfg.setParam("mqinsec", "1", ConfigScope::Full) == 1);
     assert(tlsCfg.setParam("htps", "1", ConfigScope::Full) == 1);
     assert(tlsCfg.setParam("htpo", "1", ConfigScope::Full) == 1);
+    assert(tlsCfg.setParam("upchk", "0", ConfigScope::Full) == 1);
+    assert(tlsCfg.setParam("upbeta", "1", ConfigScope::Full) == 1);
+    assert(tlsCfg.setParam("otaunsig", "1", ConfigScope::Full) == 1);
     assert(tlsCfg.setParam("mqts", "2", ConfigScope::Full) == -1);
     assert(tlsCfg.data().tlsFlags == DeviceConfig::kTlsFlagMask);
     assert(tlsCfg.validate());
@@ -1143,11 +1149,16 @@ void testHttpRequestParser() {
     assert(tlsCfg.setParam("htps", "0", ConfigScope::Full) == 1);
     assert((tlsCfg.data().tlsFlags & DeviceConfig::kTlsFlagHttpsEnable) == 0);
     assert((tlsCfg.data().tlsFlags & DeviceConfig::kTlsFlagHttpsOnly) == 0);
+    // Re-enabling upchk clears the inverted UpdateCheckOff bit
+    assert(tlsCfg.setParam("upchk", "1", ConfigScope::Full) == 1);
+    assert((tlsCfg.data().tlsFlags & DeviceConfig::kTlsFlagUpdateCheckOff) == 0);
 }
 
 void testPhase5aOtaHeaderAndVectors() {
-    static_assert(sizeof(garadget_ota_header_t) == 64, "OTA header must be 64 bytes");
+    static_assert(sizeof(garadget_ota_header_t) == 64, "OTA header v1 must be 64 bytes");
+    static_assert(sizeof(garadget_ota_header_v2_t) == 128, "OTA header v2 must be 128 bytes");
     static_assert(sizeof(garadget_ota_ctrl_t) == 64, "OTA control block must be 64 bytes");
+    static_assert(sizeof(garadget_ota_meta_t) == 64, "OTA metadata block must be 64 bytes");
 
     // 1. IEEE 802.3 CRC32 standard check value ("123456789" -> 0xCBF43926)
     assert(garadget_ota_crc32("123456789", 9) == 0xCBF43926u);

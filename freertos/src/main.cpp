@@ -13,6 +13,7 @@
 
 #include "p1_board.h"
 #include "ota_p1.h"
+#include "ota_pubkey.h"
 #include "sflash_p1.h"
 #include "fs_p1.h"
 #include "hal_p1_door.h"
@@ -522,11 +523,17 @@ void handle_command(const char* cmd) {
     } else if (std::strcmp(cmd, "ota") == 0) {
         garadget_ota_ctrl_t ctrl{};
         const bool ok = ota_read_ctrl(&ctrl);
-        char buf[384];
+        char backVer[16] = {};
+        const bool hasBack = ota_has_valid_backup(backVer);
+        char buf[448];
         if (!ok) {
             std::snprintf(buf, sizeof(buf),
                           "OTA State    : idle (no OTA control block written yet)\r\n"
+                          "Signing Key  : ECDSA P-256 (Key ID=%s)\r\n"
+                          "Rollback Slot: %s\r\n"
                           "Slots        : Boot=0x%08lX (128 KB) | App=0x%08lX (640 KB) | SPI2=0x%06lX (640 KB)\r\n",
+                          GARADGET_OTA_PUBKEY_ID,
+                          hasBack ? backVer : "none",
                           static_cast<unsigned long>(GARADGET_BOOT_BASE),
                           static_cast<unsigned long>(GARADGET_APP_BASE),
                           static_cast<unsigned long>(GARADGET_OTA_SPI_BASE));
@@ -542,12 +549,15 @@ void handle_command(const char* cmd) {
             std::memcpy(ver, ctrl.fw_version, 8);
             std::snprintf(buf, sizeof(buf),
                           "OTA State    : %s (trial_boots=%u/%u)\r\n"
+                          "Signing Key  : ECDSA P-256 (Key ID=%s) | Rollback: %s\r\n"
                           "Last Image   : v%s | size=%lu B (backup=%lu B)\r\n"
                           "SHA-256      : %s\r\n"
                           "Slots        : Boot=0x%08lX (128 KB) | App=0x%08lX (640 KB) | SPI2=0x%06lX (640 KB)\r\n",
                           ota_state_str(ctrl.state),
                           static_cast<unsigned>(ctrl.trial_boots),
                           static_cast<unsigned>(GARADGET_OTA_MAX_TRIAL_BOOTS),
+                          GARADGET_OTA_PUBKEY_ID,
+                          hasBack ? backVer : "none",
                           ver[0] ? ver : "-",
                           static_cast<unsigned long>(ctrl.image_size),
                           static_cast<unsigned long>(ctrl.backup_size),

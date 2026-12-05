@@ -1,0 +1,152 @@
+name: Signed Dual-Channel Release & OTA Feed
+
+on:
+  push:
+    branches: [freertos]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel to publish"
+        required: true
+        default: beta
+        type: choice
+        options:
+          - beta
+          - stable
+
+permissions:
+  contents: write
+
+concurrency:
+  group: "freertos-release-${{ github.ref }}"
+  cancel-in-progress: false
+
+jobs:
+  build-sign-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository (full history for release notes)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Determine channel & version
+        id: meta
+        run: |
+          BASE_VER="$(python3 -c 'import re; print(re.search(r"kFirmwareVersion\s*=\s*\"([^\"]+)\"", open("src/version.h").read()).group(1))')"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            CHANNEL="stable"
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+            PRERELEASE="false"
+          elif [[ "${{ github.event.inputs.channel }}" == "stable" ]]; then
+            CHANNEL="stable"
+            VERSION="${BASE_VER}"
+            TAG="v${BASE_VER}"
+            PRERELEASE="false"
+          else
+            CHANNEL="beta"
+            VERSION="${BASE_VER}-beta.${GITHUB_RUN_NUMBER}"
+            TAG="v${VERSION}"
+            PRERELEASE="true"
+          fi
+          PREV_TAG="$(git tag --sort=-v:refname | grep -v "^${TAG}$" | head -n 1 || true)"
+          echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "prev_tag=${PREV_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Publishing ${TAG} to ${CHANNEL} channel (prev=${PREV_TAG:-none})"
+
+      - name: Run host tests & verify Web UI
+        run: |
+          make web
+          git diff --exit-code src/generated/
+          make test
+
+      - name: Cache GCC ARM + Device OS BCM43362 assets
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .toolchain/gcc-arm
+            .toolchain/deviceOS
+          key: garadget-arm-bcm-${{ runner.os }}-${{ hashFiles('scripts/setup-toolchain.sh') }}
+
+      - name: Cache FreeRTOS dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .toolchain/freertos
+          key: garadget-freertos-deps-${{ runner.os }}-${{ hashFiles('scripts/setup-freertos-deps.sh') }}
+
+      - name: Setup toolchain & FreeRTOS dependencies
+        run: |
+          test -x .toolchain/gcc-arm/10.2.1/bin/arm-none-eabi-gcc || make toolchain
+          make -C freertos deps
+
+      - name: Compile & ECDSA P-256 sign firmware images
+        env:
+          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
+          GARADGET_FW_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if [[ -z "${OTA_SIGNING_KEY_PEM}" ]]; then
+            echo "ERROR: OTA_SIGNING_KEY_PEM secret is required for signed releases!" >&2
+            exit 1
+          fi
+          make -C freertos clean
+          make -C freertos -j4
+
+      - name: Generate structured release notes & GitHub Pages OTA manifest
+        run: |
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          PAGES_BASE="https://${OWNER_LOWER}.github.io/${REPO_NAME}/ota/${{ steps.meta.outputs.channel }}"
+          REL_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${{ steps.meta.outputs.tag }}"
+          python3 scripts/generate_release_notes.py \
+            --version "${{ steps.meta.outputs.version }}" \
+            --channel "${{ steps.meta.outputs.channel }}" \
+            --prev-tag "${{ steps.meta.outputs.prev_tag }}" \
+            --ota-bin "freertos/build/garadget-ota.bin" \
+            --release-url "${REL_URL}" \
+            --bin-url "${PAGES_BASE}/garadget-ota.bin" \
+            --notes-out "${{ runner.temp }}/release_notes.md" \
+            --manifest-out "${{ runner.temp }}/latest.json"
+          (cd freertos/build && sha256sum garadget-ota.bin garadget-freertos.bin > SHA256SUMS.txt)
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Garadget FreeRTOS ${{ steps.meta.outputs.tag }}"
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          body_path: ${{ runner.temp }}/release_notes.md
+          fail_on_unmatched_files: true
+          files: |
+            freertos/build/garadget-ota.bin
+            freertos/build/garadget-freertos.bin
+            freertos/build/SHA256SUMS.txt
+
+      - name: Update GitHub Pages OTA feed (gh-pages branch)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          GHP_DIR="${{ runner.temp }}/gh-pages"
+          rm -rf "${GHP_DIR}"
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch origin gh-pages:gh-pages
+            git worktree add "${GHP_DIR}" gh-pages
+          else
+            git worktree add --orphan -b gh-pages "${GHP_DIR}"
+          fi
+          CHAN_DIR="${GHP_DIR}/ota/${{ steps.meta.outputs.channel }}"
+          mkdir -p "${CHAN_DIR}"
+          cp "${{ runner.temp }}/latest.json" "${CHAN_DIR}/latest.json"
+          cp "freertos/build/garadget-ota.bin" "${CHAN_DIR}/garadget-ota.bin"
+          touch "${GHP_DIR}/.nojekyll"
+          cd "${GHP_DIR}"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "ota(${{ steps.meta.outputs.channel }}): publish ${{ steps.meta.outputs.tag }}"
+            git push origin gh-pages
+          fi

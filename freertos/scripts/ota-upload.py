@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Streams garadget-ota.bin over a single keep-alive HTTPS connection using 2560 B chunks."""
+"""Streams garadget-ota.bin (v1 64B or v2 128B signed header) over keep-alive HTTPS/HTTP."""
 import http.client
 import json
 import os
 import ssl
+import struct
 import sys
 import time
 
@@ -30,11 +31,12 @@ def post_bin(conn, path: str, token: str, payload: bytes) -> dict:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        print(f"Usage: {sys.argv[0]} <host> <garadget-ota.bin>", file=sys.stderr)
+    if len(sys.argv) < 3:
+        print(f"Usage: {sys.argv[0]} <host> <garadget-ota.bin> [--http]", file=sys.stderr)
         return 2
 
     host, bin_path = sys.argv[1], sys.argv[2]
+    use_http = "--http" in sys.argv[3:]
     token = os.environ.get("GARADGET_OTA_PASS", "")
     if not token:
         print("ERROR: GARADGET_OTA_PASS env var not set", file=sys.stderr)
@@ -45,13 +47,23 @@ def main() -> int:
         print(f"ERROR: OTA file too small ({len(blob)} B)", file=sys.stderr)
         return 1
 
-    ctx = ssl._create_unverified_context()
-    conn = http.client.HTTPSConnection(host, 443, timeout=15, context=ctx)
+    magic, hdr_ver, hdr_size = struct.unpack_from("<IHH", blob, 0)
+    if magic != 0x4F474447 or hdr_size not in (64, 128):
+        print(f"ERROR: unrecognized OTA header (magic=0x{magic:08X}, ver={hdr_ver}, size={hdr_size})", file=sys.stderr)
+        return 1
+
+    if use_http:
+        conn = http.client.HTTPConnection(host, 80, timeout=15)
+        proto = "HTTP"
+    else:
+        ctx = ssl._create_unverified_context()
+        conn = http.client.HTTPSConnection(host, 443, timeout=15, context=ctx)
+        proto = "HTTPS"
     t0 = time.monotonic()
 
     try:
-        post_bin(conn, "/api/ota/begin", token, blob[:64])
-        payload = blob[64:]
+        post_bin(conn, "/api/ota/begin", token, blob[:hdr_size])
+        payload = blob[hdr_size:]
         total = len(payload)
         sent = 0
         while sent < total:
@@ -59,7 +71,7 @@ def main() -> int:
             post_bin(conn, "/api/ota/chunk", token, payload[sent:end])
             sent = end
             pct = (sent * 100) // total
-            sys.stdout.write(f"\rUploading over HTTPS: {pct:3d}% ({sent}/{total} B)")
+            sys.stdout.write(f"\rUploading over {proto} (v{hdr_ver}): {pct:3d}% ({sent}/{total} B)")
             sys.stdout.flush()
         print("\nVerifying SHA-256 read-back & arming Stage-2 swap...")
         res = post_bin(conn, "/api/ota/finish", token, b"")

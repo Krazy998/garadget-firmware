@@ -144,6 +144,22 @@ tr:last-child td{border-bottom:none}.num{text-align:right}
 .kv-item span{color:var(--muted)}.kv-item strong{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
 
 .file-box{padding:10px;border:1.5px dashed var(--border);border-radius:10px;background:var(--card2);color:var(--fg);width:100%;font-size:.84rem}
+.upd-dot{display:none;width:7px;height:7px;border-radius:50%;background:var(--accent);margin-left:6px;vertical-align:middle;box-shadow:0 0 6px var(--accent)}
+.upd-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+@media(max-width:560px){.upd-grid{grid-template-columns:1fr}}
+.upd-box{background:var(--card2);border:1px solid var(--border);border-radius:11px;padding:12px 14px}
+.upd-box .lbl{font-size:.7rem;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.upd-box .ver{font-size:1.12rem;font-weight:800;margin:4px 0 2px;display:flex;align-items:center;gap:7px}
+.upd-box .sub{font-size:.75rem;color:var(--muted)}
+.upd-banner{padding:9px 13px;border-radius:10px;background:var(--blue-dim);border:1px solid rgba(56,189,248,.28);font-size:.82rem;color:var(--fg2);margin-bottom:12px}
+.changelog{margin-top:12px;background:var(--card2);border:1px solid var(--border);border-radius:11px;padding:13px 15px;max-height:240px;overflow-y:auto;font-size:.8rem;display:none}
+.changelog h4{font-size:.73rem;font-weight:800;color:var(--accent-fg);text-transform:uppercase;letter-spacing:.04em;margin:10px 0 5px}
+.changelog h4:first-child{margin-top:0}
+.changelog ul{padding-left:16px;color:var(--fg2)}
+.changelog li{margin-bottom:4px}
+.btn-amber{background:var(--warn-dim);color:var(--warn);border:1px solid rgba(245,158,11,.38)}
+.btn-amber:hover:not(:disabled){filter:brightness(1.1)}
+.sep{border:none;border-top:1px solid var(--border);margin:14px 0}
 .modal{position:fixed;inset:0;background:rgba(2,6,23,.78);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;padding:16px;z-index:100}
 .modal .card{width:100%;max-width:390px;margin:0}
 .toast{position:fixed;bottom:18px;right:18px;background:var(--card);color:var(--fg);border:1px solid var(--accent);border-radius:10px;padding:10px 15px;font-size:.83rem;box-shadow:var(--shadow);display:none;z-index:120;max-width:90vw}
@@ -172,7 +188,7 @@ tr:last-child td{border-bottom:none}.num{text-align:right}
       <nav class="seg" id="mainNav">
         <button class="active" data-v="dash" onclick="setView('dash',this)">Dashboard</button>
         <button data-v="settings" onclick="setView('settings',this)">Settings</button>
-        <button data-v="system" onclick="setView('system',this)">System</button>
+        <button data-v="system" onclick="setView('system',this)">System<span class="upd-dot" id="sysUpdDot"></span></button>
       </nav>
       <button class="icon-btn" id="themeBtn" title="Toggle Dark/Light Theme" onclick="toggleTheme()" aria-label="Toggle theme">
         <svg id="themeIco" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></svg>
@@ -337,6 +353,27 @@ tr:last-child td{border-bottom:none}.num{text-align:right}
         <div class="field"><small>Forgot password? Hold the physical M button for 3s (blinking blue) to enter Wi-Fi Setup Mode (192.168.0.1) and reset it.</small></div>
         <div class="btn-row" style="margin-top:12px">
           <button class="btn btn-primary" onclick="saveAdminPass()">Update Password</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h2>Software Update Policy</h2><p>Control browser GitHub update checks, release channel &amp; offline signing rules</p></div>
+        </div>
+        <div class="switch-row">
+          <div class="sw-txt"><strong>Daily Online Update Checks</strong><span>Your browser checks GitHub Pages once every 24h (device stays 100% air-gapped on LAN)</span></div>
+          <label class="sw"><input type="checkbox" id="cfg-upchk"><span class="sw-slider"></span></label>
+        </div>
+        <div class="switch-row">
+          <div class="sw-txt"><strong>Subscribe to Beta Channel</strong><span>Check pre-release Beta builds instead of Stable releases</span></div>
+          <label class="sw"><input type="checkbox" id="cfg-upbeta"><span class="sw-slider"></span></label>
+        </div>
+        <div class="switch-row">
+          <div class="sw-txt"><strong>Allow Unsigned Offline Dev Builds</strong><span>Permit local unsigned .bin uploads (online GitHub installs always require ECDSA P-256 signature)</span></div>
+          <label class="sw"><input type="checkbox" id="cfg-otaunsig"><span class="sw-slider"></span></label>
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn-primary" onclick="saveUpdPolicy()">Save Update Policy</button>
         </div>
       </div>
 
@@ -522,23 +559,64 @@ tr:last-child td{border-bottom:none}.num{text-align:right}
 
     <div class="card">
       <div class="card-head">
-        <div><h2>Firmware Update (Wireless OTA)</h2><p>SHA-256 read-back verification + Stage-2 automatic rollback</p></div>
-        <span class="pill blue">Max 640 KB</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h2>Software Updates</h2>
+          <span class="pill" id="sigBadge">ECDSA P-256 Signed</span>
+          <div class="seg" style="padding:2px">
+            <button id="chStable" class="active" style="padding:3px 9px;font-size:.72rem" onclick="switchChannel(false)">Stable</button>
+            <button id="chBeta" style="padding:3px 9px;font-size:.72rem" onclick="switchChannel(true)">Beta</button>
+          </div>
+        </div>
+        <span class="pill muted" id="updStatusPill">Not Checked</span>
       </div>
-      <div class="field">
-        <label>Firmware Binary (<code>garadget-ota.bin</code>)</label>
-        <input type="file" id="otaFile" accept=".bin" class="file-box">
-        <small>Streams in 2.5 KB keep-alive chunks over HTTP or HTTPS into SPI2 staging flash.</small>
+
+      <div class="upd-grid">
+        <div class="upd-box">
+          <div class="lbl">Installed Version</div>
+          <div class="ver"><span id="updCurVer">--</span><span class="pill" id="updLatestTag" style="display:none">Latest</span></div>
+          <div class="sub" id="updBackupTxt">Checking rollback backup...</div>
+        </div>
+        <div class="upd-box">
+          <div class="lbl">Latest Available (<span id="updChanLbl">Stable</span>)</div>
+          <div class="ver" id="updAvailVer">--</div>
+          <div class="sub" id="updAvailDate">Click Check for Updates</div>
+        </div>
       </div>
-      <div id="otaProgWrap" style="display:none;margin:10px 0">
+
+      <div class="upd-banner" id="updBanner">Online update checks verify every release with ECDSA P-256 on-device before swapping.</div>
+
+      <div class="btn-row">
+        <button class="btn btn-ghost btn-sm" id="chkUpdBtn" onclick="checkUpdates(true)">Check for Updates</button>
+        <button class="btn btn-primary btn-sm" id="instUpdBtn" disabled onclick="installOnlineUpdate()">Verify &amp; Install</button>
+        <button class="btn btn-ghost btn-sm" id="chgLogBtn" style="display:none" onclick="toggleChangelog()">Show Changelog</button>
+        <button class="btn btn-amber btn-sm" id="rbBtn" disabled onclick="doRollback()">Rollback</button>
+      </div>
+
+      <div class="changelog" id="updChangelog">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--border)">
+          <div><strong id="clTitle">--</strong><div style="font-size:.73rem;color:var(--muted)" id="clDate">--</div></div>
+          <a id="clLink" href="#" target="_blank" rel="noopener" style="font-size:.76rem;color:var(--blue);text-decoration:none">View full release &nearr;</a>
+        </div>
+        <div id="clBody"></div>
+      </div>
+
+      <div id="otaProgWrap" style="display:none;margin:12px 0 4px">
         <div style="display:flex;justify-content:space-between;font-size:.82rem;margin-bottom:4px">
           <span id="otaStage">Uploading...</span><strong id="otaPct">0%</strong>
         </div>
         <div class="bar"><div class="bar-fill" id="otaBar" style="width:0%"></div></div>
       </div>
-      <div class="btn-row">
-        <button class="btn btn-primary" id="otaBtn" onclick="uploadOta()">Upload &amp; Flash Firmware</button>
+
+      <hr class="sep">
+      <div class="field">
+        <label>Offline Manual Firmware Upload (<code>garadget-ota.bin</code>, max 640 KB)</label>
+        <input type="file" id="otaFile" accept=".bin" class="file-box">
+        <small id="otaOfflineHint">Verifies ECDSA P-256 signature &amp; SHA-256 read-back before Stage-2 swap.</small>
       </div>
+      <div class="btn-row" style="margin-top:10px">
+        <button class="btn btn-ghost btn-sm" id="otaBtn" onclick="uploadOta()">Upload &amp; Flash Local File</button>
+      </div>
+      <div style="font-size:.73rem;color:var(--muted);margin-top:10px" id="updFooter">Automatic checks run once every 24 hours in your browser when enabled. Every online release is cryptographically verified on-device before swapping.</div>
     </div>
 
     <div class="card">
@@ -580,7 +658,8 @@ tr:last-child td{border-bottom:none}.num{text-align:right}
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let authToken=sessionStorage.getItem('g_auth')||'';
-let curCfg={},lastTls={},lastPerf=null,otaBusy=false;
+let curCfg={},lastTls={},lastPerf=null,otaInfo=null,latestManifest=null,otaBusy=false;
+const OTA_FEED_BASE='https://krazy998.github.io/garadget-firmware/ota/';
 const modes=['Laser','Switch NO','Switch NC'];
 const evNames=['Closed','Open','Closing','Opening','Stopped','Boot','Online','Offline','Config'];
 
@@ -604,7 +683,7 @@ function setView(name,btn){
   document.querySelectorAll('#mainNav button').forEach(b=>b.classList.remove('active'));
   $('v-'+name).classList.add('active');btn.classList.add('active');
   if(name==='settings')loadTlsInfo();
-  if(name==='system')pollPerf();
+  if(name==='system'){pollPerf().then(loadOtaInfo);}
 }
 function setSub(id,btn){
   document.querySelectorAll('.subpane').forEach(p=>p.classList.remove('active'));
@@ -791,6 +870,11 @@ async function loadConfig(){
     $('cfg-mqtt').checked=!!c.mqtt;$('cfg-ha').checked=!!c.ha;
     $('cfg-mqts').checked=!!c.mqts;$('cfg-mqinsec').checked=!!c.mqinsec;
     $('cfg-htps').checked=!!c.htps;$('cfg-htpo').checked=!!c.htpo;
+    $('cfg-upchk').checked=(c.upchk===undefined)?true:!!c.upchk;
+    $('cfg-upbeta').checked=!!c.upbeta;
+    $('cfg-otaunsig').checked=!!c.otaunsig;
+    $('updCurVer').textContent='v'+(c.ver||'3.4.0');
+    updateChanUi();
     $('mqpwHint').textContent=c.mqpwSet?'A password is saved (leave blank to keep)':'No password set';
     $('aevBits').innerHTML=evNames.map((n,i)=>`<label class="chip"><input type="checkbox" data-bit="${i}" ${(c.aev&(1<<i))?'checked':''}> ${n}</label>`).join('');
     syncHttpsUi();
@@ -879,7 +963,7 @@ function saveIpCfg(){
   savePatch(p,'Network settings saved (rebooting if IP changed)');
 }
 function exportCfg(){
-  const keys=['nme','rdt','mtt','rlt','rlp','srr','srt','smode','aev','aot','ans','ane','tzo','ntp','mqtt','ha','hapfx','mqhost','mqpt','mqus','mqto','ipm','sip','smask','sgw','sdns','leds','ledb','mqts','mqinsec','htps','htpo'];
+  const keys=['nme','rdt','mtt','rlt','rlp','srr','srt','smode','aev','aot','ans','ane','tzo','ntp','mqtt','ha','hapfx','mqhost','mqpt','mqus','mqto','ipm','sip','smask','sgw','sdns','leds','ledb','mqts','mqinsec','htps','htpo','upchk','upbeta','otaunsig'];
   const out={};keys.forEach(k=>{if(curCfg[k]!==undefined)out[k]=curCfg[k];});
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'}));
@@ -891,12 +975,222 @@ async function importCfg(){
   try{
     const parsed=JSON.parse(await inp.files[0].text());
     if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Invalid JSON');
-    const allow=new Set(['nme','rdt','mtt','rlt','rlp','srr','srt','smode','aev','aot','ans','ane','tzo','ntp','mqtt','ha','hapfx','mqhost','mqpt','mqus','mqpw','mqto','ipm','sip','smask','sgw','sdns','leds','ledb','mqts','mqinsec','htps','htpo']);
+    const allow=new Set(['nme','rdt','mtt','rlt','rlp','srr','srt','smode','aev','aot','ans','ane','tzo','ntp','mqtt','ha','hapfx','mqhost','mqpt','mqus','mqpw','mqto','ipm','sip','smask','sgw','sdns','leds','ledb','mqts','mqinsec','htps','htpo','upchk','upbeta','otaunsig']);
     const patch={};for(const[k,v]of Object.entries(parsed))if(allow.has(k))patch[k]=v;
     if(!Object.keys(patch).length){toast('No recognized settings in file',true);return;}
     if(!confirm('Apply '+Object.keys(patch).length+' settings from backup?'))return;
     await savePatch(patch,'Config restored');inp.value='';
   }catch(e){toast('Import failed: '+e.message,true);}
+}
+async function saveUpdPolicy(){
+  const ok=await savePatch({
+    upchk:$('cfg-upchk').checked?1:0,
+    upbeta:$('cfg-upbeta').checked?1:0,
+    otaunsig:$('cfg-otaunsig').checked?1:0
+  },'Update policy saved');
+  if(ok){updateChanUi();if(curCfg.upchk)checkUpdates(true);}
+}
+function updateChanUi(){
+  const beta=!!curCfg.upbeta;
+  $('chStable').classList.toggle('active',!beta);
+  $('chBeta').classList.toggle('active',beta);
+  $('updChanLbl').textContent=beta?'Beta':'Stable';
+  $('otaOfflineHint').textContent=curCfg.otaunsig
+    ?'Unsigned offline local dev builds allowed (online GitHub updates still enforce ECDSA P-256).'
+    :'Verifies ECDSA P-256 signature & SHA-256 read-back before Stage-2 swap.';
+  if(curCfg.upchk===0){
+    $('updStatusPill').textContent='Checks Off';$('updStatusPill').className='pill muted';
+    $('updBanner').textContent='Online update checks are disabled in Settings. Offline manual upload remains available below.';
+    $('sysUpdDot').style.display='none';
+  }
+}
+async function switchChannel(beta){
+  if(!!curCfg.upbeta===beta)return;
+  if(await savePatch({upbeta:beta?1:0},'Switched update channel to '+(beta?'Beta':'Stable'))){
+    updateChanUi();
+    if(curCfg.upchk!==0)checkUpdates(true);
+  }
+}
+function cmpVer(a,b){
+  const parse=v=>{
+    const[core,pre]=String(v||'0.0.0').replace(/^v/i,'').split('-');
+    const nums=core.split('.').map(x=>parseInt(x,10)||0);
+    while(nums.length<3)nums.push(0);
+    return {nums,pre:pre||''};
+  };
+  const pa=parse(a),pb=parse(b);
+  for(let i=0;i<3;i++)if(pa.nums[i]!==pb.nums[i])return pa.nums[i]-pb.nums[i];
+  if(!pa.pre&&pb.pre)return 1;
+  if(pa.pre&&!pb.pre)return -1;
+  return pa.pre.localeCompare(pb.pre,undefined,{numeric:true});
+}
+function renderMarkdownSafe(md){
+  let html='',inList=false;
+  String(md||'').split(/\r?\n/).forEach(line=>{
+    const t=line.trim();
+    if(!t){if(inList){html+='</ul>';inList=false;}return;}
+    if(t.startsWith('### ')||t.startsWith('## ')){
+      if(inList){html+='</ul>';inList=false;}
+      html+='<h4>'+esc(t.replace(/^#+\s*/,''))+'</h4>';
+    }else if(t.startsWith('- ')||t.startsWith('* ')){
+      if(!inList){html+='<ul>';inList=true;}
+      html+='<li>'+esc(t.slice(2))+'</li>';
+    }else{
+      if(inList){html+='</ul>';inList=false;}
+      html+='<p style="color:var(--fg2);margin:4px 0">'+esc(t)+'</p>';
+    }
+  });
+  if(inList)html+='</ul>';
+  return html||'<p style="color:var(--muted)">No release notes provided.</p>';
+}
+function toggleChangelog(){
+  const el=$('updChangelog');const open=el.style.display==='block';
+  el.style.display=open?'none':'block';
+  $('chgLogBtn').textContent=open?'Show Changelog':'Hide Changelog';
+}
+async function loadOtaInfo(){
+  if(!authToken)return;
+  try{
+    const o=await api('/api/ota/info');
+    otaInfo=o;
+    $('updCurVer').textContent='v'+(o.ver||curCfg.ver||'3.4.0');
+    $('sigBadge').textContent=(o.sigAlgo||'ECDSA P-256')+' Signed';
+    $('sigBadge').title='Baked public key ID: '+(o.keyId||'?');
+    if(o.hasBackup&&o.backupVer){
+      $('updBackupTxt').textContent='Rollback backup saved: v'+o.backupVer;
+      $('rbBtn').textContent='Rollback to v'+o.backupVer;
+      $('rbBtn').disabled=false;
+    }else{
+      $('updBackupTxt').textContent='No rollback backup saved yet';
+      $('rbBtn').textContent='Rollback';
+      $('rbBtn').disabled=true;
+    }
+  }catch(e){}
+}
+async function checkUpdates(force){
+  if(curCfg.upchk===0&&!force){updateChanUi();return;}
+  const chan=curCfg.upbeta?'beta':'stable';
+  const cacheKey='g_upd_'+chan;
+  if(!force){
+    try{
+      const c=JSON.parse(localStorage.getItem(cacheKey)||'null');
+      if(c&&(Date.now()-c.ts)<86400000&&c.data){applyManifest(c.data);return;}
+    }catch(e){}
+  }
+  const btn=$('chkUpdBtn');btn.disabled=true;btn.textContent='Checking...';
+  try{
+    const r=await fetch(OTA_FEED_BASE+chan+'/latest.json?t='+Date.now(),{cache:'no-store'});
+    if(!r.ok)throw new Error('No '+chan+' release published yet (HTTP '+r.status+')');
+    const m=await r.json();
+    localStorage.setItem(cacheKey,JSON.stringify({ts:Date.now(),data:m}));
+    applyManifest(m);
+    if(force)toast('Checked '+chan+' channel: '+(m.tag||m.version));
+  }catch(e){
+    $('updStatusPill').textContent='Unavailable';$('updStatusPill').className='pill muted';
+    $('updAvailVer').textContent='--';$('updAvailDate').textContent=e.message||'Check failed';
+    $('updBanner').textContent='Could not fetch '+chan+' manifest from GitHub Pages. Offline manual upload is always available below.';
+    $('instUpdBtn').disabled=true;
+  }
+  btn.disabled=false;btn.textContent='Check for Updates';
+}
+function applyManifest(m){
+  latestManifest=m;
+  const cur=(otaInfo&&otaInfo.ver)||curCfg.ver||'3.4.0';
+  const latest=m.version||'0.0.0';
+  const newer=cmpVer(latest,cur)>0;
+  $('updAvailVer').textContent='v'+latest;
+  $('updAvailDate').textContent='Released '+(m.published_human||m.published_at||'-');
+  $('updLatestTag').style.display=newer?'none':'inline-block';
+  $('sysUpdDot').style.display=newer?'inline-block':'none';
+  if(newer){
+    $('updStatusPill').textContent='Update Available';$('updStatusPill').className='pill warn';
+    $('updBanner').textContent='New '+m.channel+' release v'+latest+' is available ('+Math.round((m.size||0)/1024)+' KB). Click Verify & Install to flash securely.';
+  }else{
+    $('updStatusPill').textContent='Up to Date';$('updStatusPill').className='pill';
+    $('updBanner').textContent='You are running the latest '+(m.channel||'stable')+' version (v'+cur+').';
+  }
+  $('instUpdBtn').disabled=!m.bin_url;
+  $('instUpdBtn').textContent=newer?('Verify & Install v'+latest):'Reinstall v'+latest;
+  $('clTitle').textContent='garadget-firmware '+(m.tag||('v'+latest));
+  $('clDate').textContent='Published '+(m.published_human||m.published_at||'');
+  $('clLink').href=m.release_url||'https://github.com/Krazy998/garadget-firmware/releases';
+  $('clBody').innerHTML=renderMarkdownSafe(m.notes||'');
+  $('chgLogBtn').style.display='inline-flex';
+  if(newer){$('updChangelog').style.display='block';$('chgLogBtn').textContent='Hide Changelog';}
+}
+async function streamOtaBuffer(buf,isOnline){
+  const dv=new DataView(buf);
+  const magic=dv.getUint32(0,true),hdrSize=dv.getUint16(6,true);
+  if(magic!==0x4F474447||(hdrSize!==64&&hdrSize!==128))throw new Error('Invalid Garadget OTA header');
+  const total=buf.byteLength-hdrSize;
+  const hdrs={'Content-Type':'application/octet-stream'};
+  if(authToken)hdrs['X-Auth-Token']=authToken;
+  if(isOnline)hdrs['X-Ota-Source']='online';
+  const postBin=async(path,body)=>{
+    const r=await fetch(path,{method:'POST',headers:hdrs,body});
+    if(r.status===428){$('setupModal').style.display='flex';throw new Error('Password setup required');}
+    if(r.status===401){authToken='';sessionStorage.removeItem('g_auth');$('authModal').style.display='flex';throw new Error('Unauthorized');}
+    let j={};try{j=await r.json();}catch(e){}
+    if(!r.ok||!j.ok)throw new Error(j.error||('HTTP '+r.status));
+    return j;
+  };
+  $('otaProgWrap').style.display='block';
+  $('otaStage').textContent='Verifying ECDSA P-256 signature on device...';
+  $('otaPct').textContent='0%';$('otaBar').style.width='0%';
+  await postBin('/api/ota/begin',buf.slice(0,hdrSize));
+  const chunkSz=2560;$('otaStage').textContent='Streaming to SPI2 staging flash...';
+  for(let off=0;off<total;off+=chunkSz){
+    const end=Math.min(off+chunkSz,total);
+    await postBin('/api/ota/chunk',buf.slice(hdrSize+off,hdrSize+end));
+    const p=Math.round((end/total)*100);$('otaPct').textContent=p+'%';$('otaBar').style.width=p+'%';
+  }
+  $('otaStage').textContent='Verifying SHA-256 read-back & arming Stage-2 swap...';
+  await postBin('/api/ota/finish',new Uint8Array(0));
+  $('otaStage').textContent='Swapping firmware & rebooting... waiting for device';
+  $('otaPct').textContent='100%';$('otaBar').style.width='100%';
+  toast('Signature & SHA-256 verified! Rebooting to apply firmware...');
+  let tries=0;
+  const wait=setInterval(async()=>{
+    tries++;
+    try{await api('/api/status');clearInterval(wait);otaBusy=false;toast('Device back online!');setTimeout(()=>location.reload(),600);}
+    catch(e){if(tries>45){clearInterval(wait);otaBusy=false;$('otaBtn').disabled=false;$('instUpdBtn').disabled=false;$('otaStage').textContent='Reload page manually once LED stabilizes';}}
+  },2000);
+}
+async function installOnlineUpdate(){
+  if(!latestManifest||!latestManifest.bin_url)return;
+  if(!confirm('Download, verify ECDSA P-256 signature, and install v'+latestManifest.version+'? Device will reboot.'))return;
+  $('instUpdBtn').disabled=true;$('otaBtn').disabled=true;otaBusy=true;
+  $('otaProgWrap').style.display='block';$('otaStage').textContent='Downloading signed firmware from GitHub...';
+  $('otaPct').textContent='0%';$('otaBar').style.width='0%';
+  try{
+    const r=await fetch(latestManifest.bin_url,{cache:'no-store'});
+    if(!r.ok)throw new Error('Download failed (HTTP '+r.status+')');
+    const buf=await r.arrayBuffer();
+    if(latestManifest.sha256&&crypto.subtle){
+      const h=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buf))).map(b=>b.toString(16).padStart(2,'0')).join('');
+      if(h!==latestManifest.sha256.toLowerCase())throw new Error('Download SHA-256 mismatch');
+    }
+    await streamOtaBuffer(buf,true);
+  }catch(e){
+    otaBusy=false;$('instUpdBtn').disabled=false;$('otaBtn').disabled=false;
+    $('otaStage').textContent='Install failed: '+(e.message||'network error');
+    toast('Install failed: '+(e.message||'network error'),true);
+  }
+}
+async function doRollback(){
+  const ver=(otaInfo&&otaInfo.backupVer)||'previous';
+  if(!confirm('Roll back firmware to v'+ver+'? Device will swap slots and reboot.'))return;
+  $('rbBtn').disabled=true;otaBusy=true;
+  try{
+    await api('/api/ota/rollback','POST',{});
+    toast('Rolling back to v'+ver+'...');
+    let tries=0;
+    const wait=setInterval(async()=>{
+      tries++;
+      try{await api('/api/status');clearInterval(wait);otaBusy=false;toast('Rollback complete!');setTimeout(()=>location.reload(),600);}
+      catch(e){if(tries>45){clearInterval(wait);otaBusy=false;$('rbBtn').disabled=false;}}
+    },2000);
+  }catch(e){otaBusy=false;$('rbBtn').disabled=false;toast('Rollback failed: '+e.message,true);}
 }
 async function saveAdminPass(){
   const pw=$('cfg-apass').value,pw2=$('cfg-apass2').value;
@@ -916,49 +1210,19 @@ async function sysAction(action){
 async function uploadOta(){
   const inp=$('otaFile');if(!inp.files||!inp.files.length){toast('Select a .bin file first',true);return;}
   const file=inp.files[0];
-  if(file.size<320||file.size>655424){toast('Invalid file size (must be 320 B - 640 KB)',true);return;}
+  if(file.size<320||file.size>655488){toast('Invalid file size (must be 320 B - 640 KB)',true);return;}
   if(!confirm('Upload and flash '+file.name+' ('+Math.round(file.size/1024)+' KB)? Device will reboot and swap firmware.'))return;
-
-  const btn=$('otaBtn');btn.disabled=true;otaBusy=true;
-  $('otaProgWrap').style.display='block';$('otaStage').textContent='Validating OTA header...';
-  $('otaPct').textContent='0%';$('otaBar').style.width='0%';
-
-  const hdrs={'Content-Type':'application/octet-stream'};if(authToken)hdrs['X-Auth-Token']=authToken;
-  const postBin=async(path,buf)=>{
-    const r=await fetch(path,{method:'POST',headers:hdrs,body:buf});
-    if(r.status===428){$('setupModal').style.display='flex';throw new Error('Password setup required');}
-    if(r.status===401){authToken='';sessionStorage.removeItem('g_auth');$('authModal').style.display='flex';throw new Error('Unauthorized');}
-    let j={};try{j=await r.json();}catch(e){}
-    if(!r.ok||!j.ok)throw new Error(j.error||('HTTP '+r.status));
-    return j;
-  };
+  $('otaBtn').disabled=true;$('instUpdBtn').disabled=true;otaBusy=true;
   try{
-    const buf=await file.arrayBuffer(),total=buf.byteLength-64;
-    await postBin('/api/ota/begin',buf.slice(0,64));
-    const chunkSz=2560;$('otaStage').textContent='Streaming to SPI2 staging flash...';
-    for(let off=0;off<total;off+=chunkSz){
-      const end=Math.min(off+chunkSz,total);
-      await postBin('/api/ota/chunk',buf.slice(64+off,64+end));
-      const p=Math.round((end/total)*100);$('otaPct').textContent=p+'%';$('otaBar').style.width=p+'%';
-    }
-    $('otaStage').textContent='Verifying SHA-256 read-back & arming swap...';
-    await postBin('/api/ota/finish',new Uint8Array(0));
-    $('otaStage').textContent='Swapping firmware & rebooting... waiting for device';
-    $('otaPct').textContent='100%';$('otaBar').style.width='100%';
-    toast('Upload verified! Rebooting to apply firmware...');
-    let tries=0;
-    const wait=setInterval(async()=>{
-      tries++;
-      try{await api('/api/status');clearInterval(wait);otaBusy=false;toast('Device back online!');setTimeout(()=>location.reload(),600);}
-      catch(e){if(tries>45){clearInterval(wait);otaBusy=false;btn.disabled=false;$('otaStage').textContent='Reload page manually once LED stabilizes';}}
-    },2000);
+    await streamOtaBuffer(await file.arrayBuffer(),false);
   }catch(e){
-    otaBusy=false;btn.disabled=false;$('otaStage').textContent='Update failed: '+(e.message||'network error');
+    otaBusy=false;$('otaBtn').disabled=false;if(latestManifest)$('instUpdBtn').disabled=false;
+    $('otaStage').textContent='Update failed: '+(e.message||'network error');
     toast('OTA failed: '+(e.message||'network error'),true);
   }
 }
 
-async function loadAll(){if(await loadConfig())await pollStatus();}
+async function loadAll(){if(await loadConfig()){await pollStatus();if(curCfg.upchk!==0)checkUpdates(false);}}
 loadAll();setInterval(pollStatus,2500);
 </script>
 </body>

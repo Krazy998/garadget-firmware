@@ -1,0 +1,89 @@
+name: FreeRTOS CI (Build, Test & Size Gate)
+
+on:
+  push:
+    branches: [freertos, master, main]
+  pull_request:
+    branches: [freertos, master, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  freertos-build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify embedded Web UI headers match web/index.html
+        run: |
+          make web
+          git diff --exit-code src/generated/
+
+      - name: Run native C++17 host unit tests
+        run: make test
+
+      - name: Cache GCC ARM + Device OS BCM43362 assets
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .toolchain/gcc-arm
+            .toolchain/deviceOS
+          key: garadget-arm-bcm-${{ runner.os }}-${{ hashFiles('scripts/setup-toolchain.sh') }}
+
+      - name: Cache pinned FreeRTOS / mbedTLS / LwIP / TinyUSB / LittleFS deps
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .toolchain/freertos
+          key: garadget-freertos-deps-${{ runner.os }}-${{ hashFiles('scripts/setup-freertos-deps.sh') }}
+
+      - name: Setup toolchain & FreeRTOS dependencies
+        run: |
+          test -x .toolchain/gcc-arm/10.2.1/bin/arm-none-eabi-gcc || make toolchain
+          make -C freertos deps
+
+      - name: Compile Stage-2 bootloader & FreeRTOS app
+        run: make -C freertos -j4
+
+      - name: Enforce Flash, SRAM & binary integrity gates
+        run: |
+          python3 - <<'EOF'
+          import re, struct, zlib
+          boot = open("freertos/build/garadget-boot.bin", "rb").read()
+          ota  = open("freertos/build/garadget-ota.bin", "rb").read()
+          full = open("freertos/build/garadget-freertos.bin", "rb").read()
+          mtxt = open("freertos/build/garadget-app.map", encoding="utf-8").read()
+
+          assert len(boot) <= 131072, f"Stage-2 boot exceeds 128 KB Sector 5: {len(boot)} B"
+          magic, ver, hsz, imgsz, load_addr = struct.unpack_from("<IHHII", ota, 0)
+          assert magic == 0x4F474447 and ver == 2 and hsz == 128
+          assert load_addr == 0x08040000
+          assert 256 <= imgsz <= 655360, f"App exceeds 640 KB slot: {imgsz} B"
+          assert imgsz + hsz == len(ota)
+          assert len(full) == 131072 + imgsz
+
+          ebss = int(re.search(r"0x([0-9a-fA-F]+)\s+_ebss\s*=", mtxt).group(1), 16)
+          msp_free = 0x20020000 - ebss
+          assert msp_free >= 3072, f"MSP interrupt stack headroom too tight: {msp_free} B"
+
+          print(f"PASS: Boot={len(boot)} B / 128 KB | App={imgsz} B / 640 KB ({(655360-imgsz)/1024:.1f} KB free) | MSP={msp_free} B")
+          EOF
+
+      - name: Upload FreeRTOS build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: garadget-freertos-p1
+          path: |
+            freertos/build/garadget-ota.bin
+            freertos/build/garadget-freertos.bin
+            freertos/build/garadget-boot.bin
+            freertos/build/garadget-app.elf
+          if-no-files-found: error

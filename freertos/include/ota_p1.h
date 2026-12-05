@@ -35,11 +35,15 @@ extern "C" {
 #define GARADGET_SCRATCH_SECTOR      11u
 
 #define GARADGET_OTA_SPI_BASE        0x000000UL
-#define GARADGET_OTA_CTRL_OFFSET     0x0BF000UL
+#define GARADGET_OTA_META_OFFSET     0x0BE000UL /* 4 KB UI rollback metadata (versioned backup) */
+#define GARADGET_OTA_CTRL_OFFSET     0x0BF000UL /* 4 KB Stage-2 swap control block (64 B, boot ABI) */
 
 #define GARADGET_OTA_HDR_MAGIC       0x4F474447u /* "GDGO" */
-#define GARADGET_OTA_HDR_VERSION     1u
+#define GARADGET_OTA_HDR_VERSION     1u          /* Legacy 64 B unsigned header */
+#define GARADGET_OTA_HDR_VERSION_V2  2u          /* 128 B header with 64 B ECDSA P-256 sig (r||s) */
+#define GARADGET_OTA_FLAG_SIGNED     0x00000001u /* sig_rs holds ECDSA P-256 signature over bytes [0..60) */
 #define GARADGET_OTA_CTRL_MAGIC      0x4341544Fu /* "OTAC" */
+#define GARADGET_OTA_META_MAGIC      0x4D41544Fu /* "OTAM" */
 #define GARADGET_OTA_MAX_TRIAL_BOOTS 2u
 
 typedef enum {
@@ -64,6 +68,26 @@ typedef struct __attribute__((packed)) {
     char     fw_version[8];  /* NUL-padded ASCII version string, e.g. "3.4.0" */
     uint32_t header_crc32;   /* IEEE 802.3 CRC32 over bytes [0 .. 60) */
 } garadget_ota_header_t;
+
+/* 128-byte signed header v2 (garadget_ota_header_t + 64-byte ECDSA P-256 r||s signature) */
+typedef struct __attribute__((packed)) {
+    garadget_ota_header_t base;       /* 64 bytes (header_ver=2, header_size=128) */
+    uint8_t               sig_rs[64]; /* Raw big-endian ECDSA P-256 signature (r[32] || s[32]) over SHA-256(base[0..60)) */
+} garadget_ota_header_v2_t;
+
+/* 64-byte rollback metadata stored in SPI2 at GARADGET_OTA_META_OFFSET (0x0BE000).
+ * Kept separate from 0x0BF000 so Phase 5A Stage-2 bootloaders need zero USB DFU re-flash. */
+typedef struct __attribute__((packed)) {
+    uint32_t magic;            /* GARADGET_OTA_META_MAGIC */
+    uint8_t  has_backup;       /* 1 if SPI2 0x000000 holds a verified previous firmware */
+    uint8_t  pending_swap;     /* 1 between ota_stage_finish and trial boot confirmation */
+    uint8_t  reserved[2];
+    char     active_ver[16];   /* Currently running version string */
+    char     backup_ver[16];   /* Previous version preserved in SPI2 for 1-click rollback */
+    char     pending_ver[16];  /* Incoming version staged before swap */
+    uint32_t backup_size;      /* Size of previous image in SPI2 */
+    uint32_t crc32;            /* IEEE 802.3 CRC32 over bytes [0 .. 60) */
+} garadget_ota_meta_t;
 
 /* 64-byte control block stored in SPI2 NOR flash at GARADGET_OTA_CTRL_OFFSET (0x0BF000) */
 typedef struct __attribute__((packed)) {
@@ -109,8 +133,11 @@ static inline bool garadget_ota_validate_vectors(uint32_t initial_sp, uint32_t r
 static inline bool garadget_ota_validate_header(const garadget_ota_header_t* hdr) {
     if (!hdr) return false;
     if (hdr->magic != GARADGET_OTA_HDR_MAGIC) return false;
-    if (hdr->header_ver != GARADGET_OTA_HDR_VERSION) return false;
-    if (hdr->header_size != sizeof(garadget_ota_header_t)) return false;
+    const bool validV1 = (hdr->header_ver == GARADGET_OTA_HDR_VERSION &&
+                          hdr->header_size == sizeof(garadget_ota_header_t));
+    const bool validV2 = (hdr->header_ver == GARADGET_OTA_HDR_VERSION_V2 &&
+                          hdr->header_size == sizeof(garadget_ota_header_v2_t));
+    if (!validV1 && !validV2) return false;
     if (hdr->load_addr != GARADGET_APP_BASE) return false;
     if (hdr->image_size < 256u || hdr->image_size > GARADGET_APP_MAX_SIZE) return false;
     const uint32_t expected = garadget_ota_crc32(hdr, sizeof(garadget_ota_header_t) - sizeof(uint32_t));
@@ -120,10 +147,16 @@ static inline bool garadget_ota_validate_header(const garadget_ota_header_t* hdr
 /* App-side OTA API (implemented in freertos/src/ota_p1.cpp) */
 bool ota_confirm_boot_if_trial(void);
 bool ota_read_ctrl(garadget_ota_ctrl_t* out);
+bool ota_read_meta(garadget_ota_meta_t* out);
+bool ota_verify_header_sig(const garadget_ota_header_v2_t* hdrV2);
 bool ota_stage_begin(const garadget_ota_header_t* hdr);
+bool ota_stage_begin_v2(const garadget_ota_header_v2_t* hdrV2, bool requireSigned,
+                        char* errOut, size_t errCap);
 bool ota_stage_write(const uint8_t* data, size_t len);
 bool ota_stage_finish(char* errOut, size_t errCap);
 void ota_stage_abort(void);
+bool ota_request_rollback(char* errOut, size_t errCap);
+bool ota_has_valid_backup(char backupVerOut[16]);
 const char* ota_state_str(uint8_t state);
 
 #ifdef __cplusplus

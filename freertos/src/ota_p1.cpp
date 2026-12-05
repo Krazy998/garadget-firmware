@@ -1,7 +1,12 @@
 #include "ota_p1.h"
+#include "ota_pubkey.h"
 #include "p1_board.h"
 #include "sflash_p1.h"
+#include "version.h"
 
+#include "mbedtls/bignum.h"
+#include "mbedtls/ecdsa.h"
+#include "mbedtls/ecp.h"
 #include "mbedtls/sha256.h"
 
 #include <cstdio>
@@ -10,15 +15,15 @@
 namespace {
 
 struct OtaStageState {
-    bool                   active        = false;
+    bool                   active         = false;
     garadget_ota_header_t  hdr{};
-    uint32_t               written       = 0;
-    uint32_t               flushed       = 0;
-    uint32_t               nextEraseAddr = GARADGET_OTA_SPI_BASE;
+    uint32_t               written        = 0;
+    uint32_t               flushed        = 0;
+    uint32_t               nextEraseAddr  = GARADGET_OTA_SPI_BASE;
     bool                   vectorsChecked = false;
     uint8_t                first8[8]{};
     uint8_t                pageBuf[P1_SFLASH_PAGE_SIZE]{};
-    size_t                 pageFill      = 0;
+    size_t                 pageFill       = 0;
     mbedtls_sha256_context sha{};
 };
 
@@ -36,6 +41,20 @@ bool ctrl_save(garadget_ota_ctrl_t* ctrl) {
     }
     p1_iwdg_feed();
     return sflash_write(GARADGET_OTA_CTRL_OFFSET, ctrl, sizeof(*ctrl));
+}
+
+bool meta_save(garadget_ota_meta_t* meta) {
+    if (!meta || !sflash_is_ready()) {
+        return false;
+    }
+    meta->magic = GARADGET_OTA_META_MAGIC;
+    meta->crc32 = garadget_ota_crc32(meta, sizeof(*meta) - sizeof(uint32_t));
+    p1_iwdg_feed();
+    if (!sflash_erase_sector(GARADGET_OTA_META_OFFSET)) {
+        return false;
+    }
+    p1_iwdg_feed();
+    return sflash_write(GARADGET_OTA_META_OFFSET, meta, sizeof(*meta));
 }
 
 bool flush_page(void) {
@@ -131,6 +150,68 @@ bool ota_read_ctrl(garadget_ota_ctrl_t* out) {
     return out->crc32 == expected;
 }
 
+bool ota_read_meta(garadget_ota_meta_t* out) {
+    if (!out || !sflash_is_ready()) {
+        return false;
+    }
+    if (!sflash_read(GARADGET_OTA_META_OFFSET, out, sizeof(*out))) {
+        return false;
+    }
+    if (out->magic != GARADGET_OTA_META_MAGIC) {
+        return false;
+    }
+    const uint32_t expected = garadget_ota_crc32(out, sizeof(*out) - sizeof(uint32_t));
+    return out->crc32 == expected;
+}
+
+bool ota_verify_header_sig(const garadget_ota_header_v2_t* hdrV2) {
+    if (!hdrV2 || !garadget_ota_validate_header(&hdrV2->base)) {
+        return false;
+    }
+    if (hdrV2->base.header_ver != GARADGET_OTA_HDR_VERSION_V2 ||
+        (hdrV2->base.flags & GARADGET_OTA_FLAG_SIGNED) == 0u) {
+        return false;
+    }
+
+    uint8_t msgHash[32];
+    if (mbedtls_sha256(reinterpret_cast<const unsigned char*>(&hdrV2->base),
+                       sizeof(garadget_ota_header_t) - sizeof(uint32_t),
+                       msgHash, 0) != 0) {
+        return false;
+    }
+
+    mbedtls_ecp_group grp;
+    mbedtls_ecp_point Q;
+    mbedtls_mpi r, s;
+    mbedtls_ecp_group_init(&grp);
+    mbedtls_ecp_point_init(&Q);
+    mbedtls_mpi_init(&r);
+    mbedtls_mpi_init(&s);
+
+    p1_iwdg_feed();
+    int rc = mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1);
+    if (rc == 0) {
+        rc = mbedtls_ecp_point_read_binary(&grp, &Q, kOtaSigningPubKey, sizeof(kOtaSigningPubKey));
+    }
+    if (rc == 0) {
+        rc = mbedtls_mpi_read_binary(&r, hdrV2->sig_rs, 32u);
+    }
+    if (rc == 0) {
+        rc = mbedtls_mpi_read_binary(&s, hdrV2->sig_rs + 32u, 32u);
+    }
+    if (rc == 0) {
+        p1_iwdg_feed();
+        rc = mbedtls_ecdsa_verify(&grp, msgHash, sizeof(msgHash), &Q, &r, &s);
+    }
+    p1_iwdg_feed();
+
+    mbedtls_mpi_free(&s);
+    mbedtls_mpi_free(&r);
+    mbedtls_ecp_point_free(&Q);
+    mbedtls_ecp_group_free(&grp);
+    return rc == 0;
+}
+
 bool ota_confirm_boot_if_trial(void) {
     garadget_ota_ctrl_t ctrl{};
     if (!ota_read_ctrl(&ctrl)) {
@@ -143,7 +224,22 @@ bool ota_confirm_boot_if_trial(void) {
     ctrl.trial_boots = 0;
     ctrl.swap_sector = 0;
     ctrl.swap_phase  = 0;
-    return ctrl_save(&ctrl);
+    if (!ctrl_save(&ctrl)) {
+        return false;
+    }
+
+    /* Promote previous version into confirmed rollback backup metadata */
+    garadget_ota_meta_t meta{};
+    if (ota_read_meta(&meta) && meta.pending_swap != 0u) {
+        std::snprintf(meta.backup_ver, sizeof(meta.backup_ver), "%s",
+                      meta.active_ver[0] ? meta.active_ver : "prev");
+        std::snprintf(meta.active_ver, sizeof(meta.active_ver), "%s", garadget::kFirmwareVersion);
+        meta.pending_ver[0] = '\0';
+        meta.pending_swap   = 0u;
+        meta.has_backup     = 1u;
+        meta_save(&meta);
+    }
+    return true;
 }
 
 bool ota_stage_begin(const garadget_ota_header_t* hdr) {
@@ -168,6 +264,32 @@ bool ota_stage_begin(const garadget_ota_header_t* hdr) {
         return false;
     }
     s_ota.active = true;
+    return true;
+}
+
+bool ota_stage_begin_v2(const garadget_ota_header_v2_t* hdrV2, bool requireSigned,
+                        char* errOut, size_t errCap) {
+    if (!hdrV2 || !garadget_ota_validate_header(&hdrV2->base)) {
+        set_err(errOut, errCap, "invalid_ota_header");
+        return false;
+    }
+
+    const bool isSigned = (hdrV2->base.header_ver == GARADGET_OTA_HDR_VERSION_V2) &&
+                          ((hdrV2->base.flags & GARADGET_OTA_FLAG_SIGNED) != 0u);
+    if (isSigned) {
+        if (!ota_verify_header_sig(hdrV2)) {
+            set_err(errOut, errCap, "invalid_signature");
+            return false;
+        }
+    } else if (requireSigned) {
+        set_err(errOut, errCap, "signature_required");
+        return false;
+    }
+
+    if (!ota_stage_begin(&hdrV2->base)) {
+        set_err(errOut, errCap, "ota_stage_init_failed");
+        return false;
+    }
     return true;
 }
 
@@ -280,6 +402,18 @@ bool ota_stage_finish(char* errOut, size_t errCap) {
         set_err(errOut, errCap, "ctrl_write_failed");
         return false;
     }
+
+    /* Record current running version so trial confirm promotes it to rollback backup */
+    garadget_ota_meta_t meta{};
+    ota_read_meta(&meta);
+    std::snprintf(meta.active_ver, sizeof(meta.active_ver), "%s", garadget::kFirmwareVersion);
+    char incoming[9] = {};
+    std::memcpy(incoming, s_ota.hdr.fw_version, 8);
+    std::snprintf(meta.pending_ver, sizeof(meta.pending_ver), "%s", incoming);
+    meta.backup_size  = prevSize;
+    meta.pending_swap = 1u;
+    meta_save(&meta);
+
     return true;
 }
 
@@ -291,6 +425,62 @@ void ota_stage_abort(void) {
     s_ota.written  = 0;
     s_ota.flushed  = 0;
     s_ota.pageFill = 0;
+}
+
+bool ota_has_valid_backup(char backupVerOut[16]) {
+    if (backupVerOut) backupVerOut[0] = '\0';
+    if (!sflash_is_ready()) return false;
+
+    garadget_ota_meta_t meta{};
+    if (!ota_read_meta(&meta) || meta.has_backup == 0u || meta.backup_ver[0] == '\0') {
+        return false;
+    }
+
+    /* Confirm SPI2 slot 0x000000 holds a valid Cortex-M3 app vector table */
+    uint32_t vec[2] = {0, 0};
+    if (!sflash_read(GARADGET_OTA_SPI_BASE, vec, sizeof(vec))) {
+        return false;
+    }
+    if (!garadget_ota_validate_vectors(vec[0], vec[1])) {
+        return false;
+    }
+    if (backupVerOut) {
+        std::snprintf(backupVerOut, 16, "%s", meta.backup_ver);
+    }
+    return true;
+}
+
+bool ota_request_rollback(char* errOut, size_t errCap) {
+    char backVer[16] = {};
+    if (!ota_has_valid_backup(backVer)) {
+        set_err(errOut, errCap, "no_valid_backup");
+        return false;
+    }
+
+    garadget_ota_ctrl_t ctrl{};
+    ota_read_ctrl(&ctrl);
+    ctrl.magic       = GARADGET_OTA_CTRL_MAGIC;
+    ctrl.state       = OTA_STATE_SWAPPING_ROLLBACK;
+    ctrl.swap_sector = 0;
+    ctrl.swap_phase  = 0;
+    ctrl.trial_boots = 0;
+    if (!ctrl_save(&ctrl)) {
+        set_err(errOut, errCap, "ctrl_write_failed");
+        return false;
+    }
+
+    /* Swap version labels in metadata so post-rollback UI reflects the restored version */
+    garadget_ota_meta_t meta{};
+    if (ota_read_meta(&meta)) {
+        char cur[16] = {};
+        std::snprintf(cur, sizeof(cur), "%s", garadget::kFirmwareVersion);
+        std::snprintf(meta.active_ver, sizeof(meta.active_ver), "%s", backVer);
+        std::snprintf(meta.backup_ver, sizeof(meta.backup_ver), "%s", cur);
+        meta.pending_swap = 0u;
+        meta.has_backup   = 1u;
+        meta_save(&meta);
+    }
+    return true;
 }
 
 }  // extern "C"
