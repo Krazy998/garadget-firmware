@@ -551,7 +551,7 @@ void handle_command(const char* cmd) {
             char ver[9] = {};
             std::memcpy(ver, ctrl.fw_version, 8);
             std::snprintf(buf, sizeof(buf),
-                          "OTA State    : %s (trial_boots=%u/%u)\r\n"
+                          "OTA State    : %s (trial_boots=%u/%u) | Boot ABI: %s\r\n"
                           "Signing Key  : ECDSA P-256 (Key ID=%s) | Rollback: %s\r\n"
                           "Last Image   : v%s | size=%lu B (backup=%lu B)\r\n"
                           "SHA-256      : %s\r\n"
@@ -559,6 +559,7 @@ void handle_command(const char* cmd) {
                           ota_state_str(ctrl.state),
                           static_cast<unsigned>(ctrl.trial_boots),
                           static_cast<unsigned>(GARADGET_OTA_MAX_TRIAL_BOOTS),
+                          ota_boot_supports_ab_ctrl() ? "v2 (A/B ctrl)" : "v1 (single ctrl)",
                           GARADGET_OTA_PUBKEY_ID,
                           hasBack ? backVer : "none",
                           ver[0] ? ver : "-",
@@ -1061,11 +1062,26 @@ void door_task(void* arg) {
     APP_UNLOCK();
 
     uint32_t tick_idx = 0;
-    bool otaConfirmed = false;
+    bool otaTrial = ota_is_trial_unconfirmed();
+    garadget_rtos::WifiCredentials savedWifi{};
+    const bool hasSavedWifi = garadget_rtos::fs_wifi_load(&savedWifi);
     for (;;) {
-        if (!otaConfirmed && now_ms() >= 5000u) {
-            ota_confirm_boot_if_trial();
-            otaConfirmed = true;
+        if (otaTrial) {
+            const uint32_t up = now_ms();
+            garadget_rtos::NetStatus ns{};
+            garadget_rtos::net_get_status(&ns);
+            const bool netHealthy = (ns.linkUp && ns.hasIp) ||
+                                    (!hasSavedWifi && garadget_rtos::net_is_softap());
+            if (up >= 10000u && netHealthy && garadget_rtos::web_server_is_ready()) {
+                ota_confirm_boot_if_trial();
+                otaTrial = false;
+            } else if (hasSavedWifi && !garadget_rtos::net_is_softap() && up >= 120000u) {
+                /* Trial-mode connectivity watchdog: if a new firmware build cannot bring up
+                 * Wi-Fi + HTTP within 120 s, reboot so Stage-2 bootloader rolls it back. */
+                otaTrial = false;
+                g_reboot_at_ms = up;
+                g_reboot_pending = true;
+            }
         }
         APP_LOCK();
         const uint32_t t = now_ms();

@@ -14,7 +14,7 @@ inline constexpr uint8_t kFirmwarePatch = 0;
 #ifdef GARADGET_FW_VERSION_STR
 inline constexpr const char* kFirmwareVersion = GARADGET_FW_VERSION_STR;
 #else
-inline constexpr const char* kFirmwareVersion = "4.0.1";
+inline constexpr const char* kFirmwareVersion = "4.1.0";
 #endif
 #ifdef GARADGET_RELEASE_CHANNEL_STR
 inline constexpr const char* kReleaseChannel = GARADGET_RELEASE_CHANNEL_STR;

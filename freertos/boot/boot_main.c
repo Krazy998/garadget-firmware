@@ -215,8 +215,10 @@ static void boot_hw_init(void) {
  * OTA Control Block & Internal Flash Helpers
  * ============================================================================ */
 
-static bool ctrl_load(garadget_ota_ctrl_t* out) {
-    if (!sflash_read(GARADGET_OTA_CTRL_OFFSET, out, sizeof(*out))) {
+static uint8_t s_active_ctrl_slot = 0u; /* 0 = Slot A (0x0BF000), 1 = Slot B (0x0BD000) */
+
+static bool ctrl_read_slot(uint32_t offset, garadget_ota_ctrl_t* out) {
+    if (!sflash_read(offset, out, sizeof(*out))) {
         return false;
     }
     if (out->magic != GARADGET_OTA_CTRL_MAGIC) {
@@ -226,15 +228,55 @@ static bool ctrl_load(garadget_ota_ctrl_t* out) {
     return out->crc32 == expected;
 }
 
+static bool ctrl_load(garadget_ota_ctrl_t* out) {
+    garadget_ota_ctrl_t a, b;
+    const bool okA = ctrl_read_slot(GARADGET_OTA_CTRL_OFFSET, &a);
+    const bool okB = ctrl_read_slot(GARADGET_OTA_CTRL_OFFSET_B, &b);
+    if (okA && okB) {
+        if ((int32_t)(b.seq - a.seq) > 0) {
+            *out = b;
+            s_active_ctrl_slot = 1u;
+        } else {
+            *out = a;
+            s_active_ctrl_slot = 0u;
+        }
+        return true;
+    }
+    if (okA) {
+        *out = a;
+        s_active_ctrl_slot = 0u;
+        return true;
+    }
+    if (okB) {
+        *out = b;
+        s_active_ctrl_slot = 1u;
+        return true;
+    }
+    s_active_ctrl_slot = 0u;
+    return false;
+}
+
 static bool ctrl_save(garadget_ota_ctrl_t* ctrl) {
+    /* Atomic A/B ping-pong: always write to the INACTIVE sector with seq+1 so a power loss
+     * during erase/program leaves the previous CRC32-verified control block completely intact. */
+    const uint8_t next_slot = (uint8_t)(s_active_ctrl_slot ^ 1u);
+    const uint32_t dst_off  = (next_slot == 0u) ? GARADGET_OTA_CTRL_OFFSET : GARADGET_OTA_CTRL_OFFSET_B;
     ctrl->magic = GARADGET_OTA_CTRL_MAGIC;
+    ctrl->seq   = ctrl->seq + 1u;
+    if (ctrl->seq == 0u) {
+        ctrl->seq = 1u;
+    }
     ctrl->crc32 = garadget_ota_crc32(ctrl, sizeof(*ctrl) - sizeof(uint32_t));
     p1_iwdg_feed();
-    if (!sflash_erase_sector(GARADGET_OTA_CTRL_OFFSET)) {
+    if (!sflash_erase_sector(dst_off)) {
         return false;
     }
     p1_iwdg_feed();
-    return sflash_write(GARADGET_OTA_CTRL_OFFSET, ctrl, sizeof(*ctrl));
+    if (!sflash_write(dst_off, ctrl, sizeof(*ctrl))) {
+        return false;
+    }
+    s_active_ctrl_slot = next_slot;
+    return true;
 }
 
 static bool verify_spi_sha256(uint32_t size, const uint8_t expected[32]) {
@@ -459,7 +501,7 @@ int main(void) {
                         if (run_swap(&ctrl, false)) {
                             if (verify_internal_sha256(ctrl.image_size, ctrl.sha256)) {
                                 ctrl.state       = OTA_STATE_TRIAL;
-                                ctrl.trial_boots = 0;
+                                ctrl.trial_boots = 1; /* Count this initial jump as trial boot #1 of 2 */
                                 ctrl_save(&ctrl);
                             } else {
                                 /* All 5 sectors swapped but SHA-256 mismatch -> symmetric 5-sector rollback */
@@ -486,7 +528,7 @@ int main(void) {
                     if (run_swap(&ctrl, false)) {
                         if (verify_internal_sha256(ctrl.image_size, ctrl.sha256)) {
                             ctrl.state       = OTA_STATE_TRIAL;
-                            ctrl.trial_boots = 0;
+                            ctrl.trial_boots = 1; /* Count this initial jump as trial boot #1 of 2 */
                             ctrl_save(&ctrl);
                         } else {
                             ctrl.state       = OTA_STATE_SWAPPING_ROLLBACK;

@@ -352,15 +352,28 @@ bool handle_client(HttpConn& conn, bool isHttps) {
                 char ssid[33]  = {};
                 char pass[65]  = {};
                 char apass[33] = {};
+                bool overflow  = false;
             } sc;
             auto cb = [](const char* k, const char* v, bool, void* u) -> bool {
                 auto* s = static_cast<SoftApCfg*>(u);
-                if (std::strcmp(k, "ssid") == 0)       std::snprintf(s->ssid, sizeof(s->ssid), "%s", v);
-                else if (std::strcmp(k, "pass") == 0)  std::snprintf(s->pass, sizeof(s->pass), "%s", v);
-                else if (std::strcmp(k, "apass") == 0) std::snprintf(s->apass, sizeof(s->apass), "%s", v);
+                const size_t vlen = std::strlen(v);
+                if (std::strcmp(k, "ssid") == 0) {
+                    if (vlen >= sizeof(s->ssid)) { s->overflow = true; return false; }
+                    std::memcpy(s->ssid, v, vlen + 1);
+                } else if (std::strcmp(k, "pass") == 0) {
+                    if (vlen >= sizeof(s->pass)) { s->overflow = true; return false; }
+                    std::memcpy(s->pass, v, vlen + 1);
+                } else if (std::strcmp(k, "apass") == 0) {
+                    if (vlen >= sizeof(s->apass)) { s->overflow = true; return false; }
+                    std::memcpy(s->apass, v, vlen + 1);
+                }
                 return true;
             };
-            garadget::parseFlatJsonObject(body, bodyLen, cb, &sc);
+            if (!garadget::parseFlatJsonObject(body, bodyLen, cb, &sc) || sc.overflow) {
+                const char* err = "{\"ok\":false,\"error\":\"invalid_input\"}";
+                send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
+                return false;
+            }
 
             WifiCredentials existing{};
             const bool hasExistingWifi = fs_wifi_load(&existing);
@@ -1253,6 +1266,8 @@ int bind_listen_socket(uint16_t port) {
     return s;
 }
 
+volatile bool g_web_ready = false;
+
 void http_server_task(void* arg) {
     (void)arg;
     while (!g_ctx.wifi || (!g_ctx.wifi->isReady() && !net_is_softap())) {
@@ -1266,6 +1281,9 @@ void http_server_task(void* arg) {
     for (;;) {
         if (listenHttp < 0) {
             listenHttp = bind_listen_socket(80);
+            if (listenHttp >= 0) {
+                g_web_ready = true;
+            }
         }
 
         /* Opt-in HTTPS listener lifecycle: dynamically open/close port 443 without rebooting */
@@ -1413,6 +1431,10 @@ void web_server_start(const WebServerContext& ctx) {
             sizeof(g_http_stack) / sizeof(g_http_stack[0]), nullptr,
             3, g_http_stack, &g_http_tcb);
     }
+}
+
+bool web_server_is_ready() {
+    return g_web_ready;
 }
 
 }  // namespace garadget_rtos

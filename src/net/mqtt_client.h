@@ -13,7 +13,7 @@ public:
     static constexpr size_t kBufferSize = 1280;
 
     using ConnectCallback = void (*)(void* ctx);
-    using MessageCallback = void (*)(const char* topic, const char* payload, size_t payloadLen, void* ctx);
+    using MessageCallback = void (*)(const char* topic, const char* payload, size_t payloadLen, bool retained, void* ctx);
 
     struct Options {
         const char* host = "";
@@ -73,7 +73,8 @@ public:
                                     char* outPayload, size_t payloadCap,
                                     size_t& outPayloadLen,
                                     uint8_t& outQos, uint16_t& outPacketId,
-                                    bool& outTruncated);
+                                    bool& outTruncated,
+                                    bool* outRetained = nullptr);
 
     RxFeedResult feedRxByte(uint8_t byte, uint32_t nowMs,
                             uint16_t* outOvfPubAckId = nullptr,

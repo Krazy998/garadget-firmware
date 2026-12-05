@@ -196,18 +196,31 @@ bool parseJsonString(const char* s, size_t len, size_t& pos, char* out, size_t o
                 case 'n':  c = '\n'; break;
                 case 'r':  c = '\r'; break;
                 case 't':  c = '\t'; break;
-                case 'u':
-                    // Skip 4 hex digits safely
+                case 'u': {
+                    // Strictly decode 4-hex-digit \uXXXX escapes; accept printable ASCII (0x20..0x7E) only
                     if (pos + 4 > len) return false;
-                    pos += 4;
-                    continue;
+                    uint16_t cp = 0;
+                    for (int i = 0; i < 4; ++i) {
+                        char h = s[pos++];
+                        uint8_t nib = 0;
+                        if (h >= '0' && h <= '9') nib = static_cast<uint8_t>(h - '0');
+                        else if (h >= 'a' && h <= 'f') nib = static_cast<uint8_t>(h - 'a' + 10);
+                        else if (h >= 'A' && h <= 'F') nib = static_cast<uint8_t>(h - 'A' + 10);
+                        else return false;
+                        cp = static_cast<uint16_t>((cp << 4) | nib);
+                    }
+                    if (cp < 0x20u || cp > 0x7Eu) return false;
+                    c = static_cast<char>(cp);
+                    break;
+                }
                 default:
                     return false;
             }
         }
-        if (outLen + 1 < outCap) {
-            out[outLen++] = c;
+        if (outLen + 1 >= outCap) {
+            return false; // Reject oversized strings instead of silently truncating
         }
+        out[outLen++] = c;
     }
     return false;
 }
@@ -290,8 +303,7 @@ bool parseFlatJsonObject(const char* json, size_t len, JsonFieldCallback cb, voi
                 pos++;
             }
             size_t vlen = pos - start;
-            if (vlen == 0) return false;
-            if (vlen >= sizeof(valBuf)) vlen = sizeof(valBuf) - 1;
+            if (vlen == 0 || vlen >= sizeof(valBuf)) return false;
             std::memcpy(valBuf, json + start, vlen);
             valBuf[vlen] = '\0';
             if (!cb(keyBuf, valBuf, false, ctx)) {

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Streams garadget-ota.bin (v1 64B or v2 128B signed header) over keep-alive HTTPS/HTTP."""
+import getpass
 import http.client
 import json
 import os
@@ -39,8 +40,11 @@ def main() -> int:
     use_http = "--http" in sys.argv[3:]
     token = os.environ.get("GARADGET_OTA_PASS", "")
     if not token:
-        print("ERROR: GARADGET_OTA_PASS env var not set", file=sys.stderr)
-        return 2
+        if sys.stdin.isatty():
+            token = getpass.getpass(f"Admin password for {host}: ")
+        if not token:
+            print("ERROR: set GARADGET_OTA_PASS env var or enter password interactively", file=sys.stderr)
+            return 2
 
     blob = open(bin_path, "rb").read()
     if len(blob) < 320:

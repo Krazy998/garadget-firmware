@@ -53,13 +53,16 @@ public:
                                       char* outPayload, size_t payloadCap);
     static constexpr uint8_t kDiscoveryEntityCount = 10;
 
+    // Returns true if an incoming retained MQTT message must be dropped (all command/setter topics;
+    // Home Assistant's retained <haPrefix>/status birth message remains allowed).
+    static bool shouldDropRetained(const char* topic, const char* haPrefix, bool haDiscovery, bool retained);
+
 private:
     static void onConnectStatic(void* ctx);
-    static void onMessageStatic(void* ctx, const char* topic, const char* payload, size_t len);
-    static void onMessageTrampoline(const char* topic, const char* payload, size_t len, void* ctx);
+    static void onMessageTrampoline(const char* topic, const char* payload, size_t len, bool retained, void* ctx);
 
     void onConnected();
-    void onMessage(const char* topic, const char* payload, size_t len);
+    void onMessage(const char* topic, const char* payload, size_t len, bool retained);
     void refreshTopicId();
 
     ConfigManager& config_;

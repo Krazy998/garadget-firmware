@@ -267,14 +267,28 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
     return !w.truncated();
 }
 
+bool HaMqttBridge::shouldDropRetained(const char* topic, const char* haPrefix, bool haDiscovery, bool retained) {
+    if (!retained) return false;
+    if (!topic) return true;
+    if (haDiscovery) {
+        char haStatusTopic[64];
+        const char* pfx = (haPrefix && haPrefix[0] != '\0') ? haPrefix : "homeassistant";
+        std::snprintf(haStatusTopic, sizeof(haStatusTopic), "%s/status", pfx);
+        if (std::strcmp(topic, haStatusTopic) == 0) {
+            return false; // Allow Home Assistant's retained birth message ("online")
+        }
+    }
+    return true;
+}
+
 #if defined(PARTICLE) || defined(GARADGET_FREERTOS)
 
 void HaMqttBridge::onConnectStatic(void* ctx) {
     static_cast<HaMqttBridge*>(ctx)->onConnected();
 }
 
-void HaMqttBridge::onMessageTrampoline(const char* topic, const char* payload, size_t len, void* ctx) {
-    static_cast<HaMqttBridge*>(ctx)->onMessage(topic, payload, len);
+void HaMqttBridge::onMessageTrampoline(const char* topic, const char* payload, size_t len, bool retained, void* ctx) {
+    static_cast<HaMqttBridge*>(ctx)->onMessage(topic, payload, len, retained);
 }
 
 void HaMqttBridge::refreshTopicId() {
@@ -338,8 +352,12 @@ void HaMqttBridge::onConnected() {
     publishConfig();
 }
 
-void HaMqttBridge::onMessage(const char* topic, const char* payload, size_t len) {
+void HaMqttBridge::onMessage(const char* topic, const char* payload, size_t len, bool retained) {
     if (!topic || !payload) return;
+    if (shouldDropRetained(topic, config_.data().haPrefix, config_.data().haDiscovery != 0, retained)) {
+        Log.warn("MQTT: ignored retained message on '%s'", topic);
+        return;
+    }
     if (std::strstr(topic, "/set-config") != nullptr) {
         Log.info("MQTT rx: %s -> [redacted %u bytes]", topic, static_cast<unsigned>(len));
     } else {

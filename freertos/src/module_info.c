@@ -35,7 +35,12 @@ const p1_module_info_t g_p1_module_info = {
     .module_end_address   = _module_end,
     .reserved             = 0,
     .flags                = 0,
-    .module_version       = 1000,            /* >= 0.7.0 so bootloader 5s IWDG safety stays active */
+    .module_version       =
+#ifdef GARADGET_BOOTLOADER
+        1002,                                /* >= 1002: Stage-2 boot v2 (A/B ctrl sectors + 2 trial boots) */
+#else
+        1000,                                /* >= 0.7.0 so bootloader 5s IWDG safety stays active */
+#endif
     .platform_id          = P1_PLATFORM_ID,  /* 8 = Particle P1 */
     .module_function      = 3,               /* MODULE_FUNCTION_MONO_FIRMWARE */
     .module_index         = 0,

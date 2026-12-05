@@ -29,18 +29,78 @@ struct OtaStageState {
 
 OtaStageState s_ota;
 
+bool ctrl_read_slot(uint32_t offset, garadget_ota_ctrl_t* out) {
+    if (!out || !sflash_is_ready()) {
+        return false;
+    }
+    if (!sflash_read(offset, out, sizeof(*out))) {
+        return false;
+    }
+    if (out->magic != GARADGET_OTA_CTRL_MAGIC) {
+        return false;
+    }
+    const uint32_t expected = garadget_ota_crc32(out, sizeof(*out) - sizeof(uint32_t));
+    return out->crc32 == expected;
+}
+
+bool ctrl_load_with_slot(garadget_ota_ctrl_t* out, uint8_t* activeSlot) {
+    if (activeSlot) *activeSlot = 0u;
+    if (!out || !sflash_is_ready()) {
+        return false;
+    }
+    if (!ota_boot_supports_ab_ctrl()) {
+        return ctrl_read_slot(GARADGET_OTA_CTRL_OFFSET, out);
+    }
+    garadget_ota_ctrl_t a{}, b{};
+    const bool okA = ctrl_read_slot(GARADGET_OTA_CTRL_OFFSET, &a);
+    const bool okB = ctrl_read_slot(GARADGET_OTA_CTRL_OFFSET_B, &b);
+    if (okA && okB) {
+        if (static_cast<int32_t>(b.seq - a.seq) > 0) {
+            *out = b;
+            if (activeSlot) *activeSlot = 1u;
+        } else {
+            *out = a;
+            if (activeSlot) *activeSlot = 0u;
+        }
+        return true;
+    }
+    if (okA) {
+        *out = a;
+        if (activeSlot) *activeSlot = 0u;
+        return true;
+    }
+    if (okB) {
+        *out = b;
+        if (activeSlot) *activeSlot = 1u;
+        return true;
+    }
+    return false;
+}
+
 bool ctrl_save(garadget_ota_ctrl_t* ctrl) {
     if (!ctrl || !sflash_is_ready()) {
         return false;
     }
+    uint32_t dstOff = GARADGET_OTA_CTRL_OFFSET;
+    if (ota_boot_supports_ab_ctrl()) {
+        garadget_ota_ctrl_t cur{};
+        uint8_t activeSlot = 0u;
+        const bool hasCur = ctrl_load_with_slot(&cur, &activeSlot);
+        const uint32_t nextSeq = hasCur ? (cur.seq + 1u) : 1u;
+        ctrl->seq = (nextSeq == 0u) ? 1u : nextSeq;
+        const uint8_t nextSlot = hasCur ? static_cast<uint8_t>(activeSlot ^ 1u) : 0u;
+        dstOff = (nextSlot == 0u) ? GARADGET_OTA_CTRL_OFFSET : GARADGET_OTA_CTRL_OFFSET_B;
+    } else {
+        ctrl->seq = 0u;
+    }
     ctrl->magic = GARADGET_OTA_CTRL_MAGIC;
     ctrl->crc32 = garadget_ota_crc32(ctrl, sizeof(*ctrl) - sizeof(uint32_t));
     p1_iwdg_feed();
-    if (!sflash_erase_sector(GARADGET_OTA_CTRL_OFFSET)) {
+    if (!sflash_erase_sector(dstOff)) {
         return false;
     }
     p1_iwdg_feed();
-    return sflash_write(GARADGET_OTA_CTRL_OFFSET, ctrl, sizeof(*ctrl));
+    return sflash_write(dstOff, ctrl, sizeof(*ctrl));
 }
 
 bool meta_save(garadget_ota_meta_t* meta) {
@@ -136,18 +196,19 @@ const char* ota_state_str(uint8_t state) {
     }
 }
 
+bool ota_boot_supports_ab_ctrl(void) {
+    /* Read Stage-2 bootloader's p1_module_info_t.module_version at 0x08020184 + 10 */
+    const uint16_t bootVer = *reinterpret_cast<const volatile uint16_t*>(GARADGET_BOOT_BASE + 0x18Eu);
+    return (bootVer >= GARADGET_BOOT_ABI_AB_CTRL) && (bootVer != 0xFFFFu);
+}
+
 bool ota_read_ctrl(garadget_ota_ctrl_t* out) {
-    if (!out || !sflash_is_ready()) {
-        return false;
-    }
-    if (!sflash_read(GARADGET_OTA_CTRL_OFFSET, out, sizeof(*out))) {
-        return false;
-    }
-    if (out->magic != GARADGET_OTA_CTRL_MAGIC) {
-        return false;
-    }
-    const uint32_t expected = garadget_ota_crc32(out, sizeof(*out) - sizeof(uint32_t));
-    return out->crc32 == expected;
+    return ctrl_load_with_slot(out, nullptr);
+}
+
+bool ota_is_trial_unconfirmed(void) {
+    garadget_ota_ctrl_t ctrl{};
+    return ota_read_ctrl(&ctrl) && (ctrl.state == OTA_STATE_TRIAL);
 }
 
 bool ota_read_meta(garadget_ota_meta_t* out) {

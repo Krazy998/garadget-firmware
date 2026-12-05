@@ -1,4 +1,4 @@
-# Garadget Local Firmware — Local Offline Build System (Particle P1 / Device OS 3.3.1)
+# Garadget Local Firmware — Build System (Standalone FreeRTOS V11.3.3 for Particle P1)
 ROOT_DIR      := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 DEVICE_OS_VER := 3.3.1
 TOOLCHAIN_DIR := $(ROOT_DIR)/.toolchain
@@ -8,20 +8,20 @@ OS_BIN_DIR    := $(TOOLCHAIN_DIR)/device-os-bins/$(DEVICE_OS_VER)
 TARGET_DIR    := $(ROOT_DIR)/target
 PLATFORM      := p1
 
-.PHONY: all firmware web test clean toolchain flash flash-os ota help
+.PHONY: all firmware web test clean toolchain flash ota legacy-firmware legacy-flash legacy-os help
 
 all: web firmware
 
 help:
-	@echo "Garadget Local Firmware (Particle P1 / Device OS $(DEVICE_OS_VER))"
-	@echo "  make toolchain          - Download official Particle Device OS $(DEVICE_OS_VER) + GCC ARM 10.2.1"
+	@echo "Garadget Local Firmware (Particle P1 / Standalone FreeRTOS V11.3.3)"
+	@echo "  make toolchain          - Download GCC ARM 10.2.1 + BCM43362 assets"
 	@echo "  make web                - Embed & gzip web UI and SoftAP portal into src/generated/"
-	@echo "  make firmware           - Compile P1 firmware locally -> target/garadget.bin"
+	@echo "  make firmware           - Compile FreeRTOS bootloader + app -> freertos/build/"
 	@echo "  make test               - Build and run native C++17 host unit tests"
-	@echo "  make ota HOST=<ip> PASS=<pw> - Upload & flash target/garadget.bin over LAN HTTP OTA"
-	@echo "  make flash              - Flash target/garadget.bin to P1 via USB DFU"
-	@echo "  make flash-os           - Upgrade P1 bootloader + Device OS $(DEVICE_OS_VER) via USB DFU"
+	@echo "  make ota HOST=<ip>      - Upload & flash signed garadget-ota.bin over HTTPS (prompts for password)"
+	@echo "  make flash              - Flash combined FreeRTOS image to 0x08020000 via USB DFU"
 	@echo "  make clean              - Remove build outputs"
+	@echo "  make legacy-firmware    - (Legacy) Compile Particle Device OS $(DEVICE_OS_VER) user-part"
 
 toolchain:
 	@./scripts/setup-toolchain.sh
@@ -34,6 +34,10 @@ web:
 STAGE_DIR     := /tmp/garadget-p1-stage-$(shell id -u)-$(shell printf '%s' '$(ROOT_DIR)' | sha256sum | cut -c1-12)
 
 firmware: web
+	@$(MAKE) -C freertos
+
+# Legacy Particle Device OS 3.3.1 build (kept for manual fallback only)
+legacy-firmware: web
 	@test -d "$(DEVICE_OS_DIR)" || (echo "Toolchain missing. Run 'make toolchain' first." && exit 1)
 	@test -x "$(GCC_ARM_BIN)/arm-none-eabi-gcc" || (echo "GCC ARM missing. Run 'make toolchain' first." && exit 1)
 	@mkdir -p "$(TARGET_DIR)"
@@ -90,33 +94,24 @@ test:
 	  -o tests/build/run_tests
 	./tests/build/run_tests
 
-# Upload & flash firmware wirelessly over local LAN HTTP OTA
-ifeq ($(filter ota,$(MAKECMDGOALS)),ota)
-  ifeq ($(and $(strip $(HOST)),$(strip $(PASS))),)
-    $(error Usage: make ota HOST=<garadget-ip> PASS=<admin-password>)
-  endif
-  export GARADGET_OTA_PASS := $(PASS)
-endif
+# Upload & flash signed FreeRTOS firmware wirelessly over HTTPS (prompts securely for password)
+ota: web
+	@$(MAKE) -C freertos ota HOST="$(HOST)"
 
-ota: firmware
-	@test -n "$(HOST)" -a -n "$$GARADGET_OTA_PASS" || (echo "Usage: make ota HOST=<garadget-ip> PASS=<admin-password>" && exit 1)
-	@echo "==> Uploading target/garadget.bin to http://$(HOST)/api/ota ..."
-	@python3 -c 'import os; p=os.environ["GARADGET_OTA_PASS"].replace("\\","\\\\").replace("\"","\\\""); print("header = \"X-Auth-Token: " + p + "\"")' | \
-	  curl -fS --progress-bar -X POST -H "Content-Type: application/octet-stream" -K - --data-binary "@$(TARGET_DIR)/garadget.bin" "http://$(HOST)/api/ota"
-	@echo ""
+# Flash combined FreeRTOS Stage-2 bootloader + app to 0x08020000 in DFU mode (blinking yellow LED)
+flash: web
+	@$(MAKE) -C freertos flash-dfu
 
-# Flash user application to P1 in DFU mode (blinking yellow LED)
-flash: firmware
+# Legacy Particle Device OS 3.3.1 USB DFU targets (DO NOT use on FreeRTOS v4.x devices)
+legacy-flash: legacy-firmware
 	dfu-util -d 2b04:d008 -a 0 -s 0x080A0000:leave -D "$(TARGET_DIR)/garadget.bin"
 
-# Upgrade P1 to Device OS 3.3.1 (system parts in DFU mode)
-flash-os:
+legacy-os:
 	@test -f "$(OS_BIN_DIR)/p1-system-part1@$(DEVICE_OS_VER).bin" || (echo "Run 'make toolchain' first." && exit 1)
 	dfu-util -d 2b04:d008 -a 0 -s 0x08020000 -D "$(OS_BIN_DIR)/p1-system-part1@$(DEVICE_OS_VER).bin"
 	dfu-util -d 2b04:d008 -a 0 -s 0x08060000:leave -D "$(OS_BIN_DIR)/p1-system-part2@$(DEVICE_OS_VER).bin"
-	@echo "Note: Flashing system-part2 exits DFU mode. Put the P1 back into DFU mode (blinking yellow) before running 'make flash'."
-	@echo "Note: If upgrading from Device OS < 2.x, also flash bootloader in Listening Mode (blinking blue):"
-	@echo "  particle flash --serial $(OS_BIN_DIR)/p1-bootloader@$(DEVICE_OS_VER)+lto.bin"
+	@echo "Note: Flashing system-part2 exits DFU mode. Put the P1 back into DFU mode (blinking yellow) before running 'make legacy-flash'."
 
 clean:
 	rm -rf "$(TARGET_DIR)" "$(DEVICE_OS_DIR)/build/target" "$(STAGE_DIR)" tests/build
+	@$(MAKE) -C freertos clean

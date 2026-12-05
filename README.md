@@ -72,7 +72,7 @@ Open **System → Software Updates** in the Web UI:
 - **Online Verified Updates (Stable / Beta)**: When enabled in **Settings → Network & HTTPS → Software Update Policy**, your browser checks the signed GitHub Pages feed (`Stable` or `Beta` channel) once every 24 hours — **your P1 needs zero outbound internet access**. Clicking **Verify & Install** streams the signed `garadget-ota.bin` over LAN in 2.5 KB chunks while the P1 cryptographically verifies the **ECDSA P-256 signature** and **SHA-256 read-back** before swapping.
 - **Offline Manual Upload**: Always available right below the online card — upload any local `garadget-ota.bin`, or from terminal:
   ```bash
-  make -C freertos ota HOST=192.168.1.50 PASS=yourpassword
+  make -C freertos ota HOST=192.168.1.50
   ```
 - **Automatic & 1-Click Rollback**: Every OTA swap preserves your previous working firmware in external SPI2 flash. If a new build fails to boot cleanly after 2 attempts, the Stage-2 bootloader **automatically rolls back**; you can also click **`Rollback to vX.Y.Z`** manually at any time.
 
@@ -133,7 +133,7 @@ make web && make test && make -C freertos -j4
 
 # 5. Flash via USB DFU (first time) or wireless HTTPS OTA
 make -C freertos flash-dfu
-make -C freertos ota HOST=192.168.1.50 PASS=yourpassword
+make -C freertos ota HOST=192.168.1.50
 ```
 
 </details>

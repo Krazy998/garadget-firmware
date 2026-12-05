@@ -166,11 +166,13 @@ bool MqttClient::parsePublishPayload(uint8_t header, const uint8_t* body, size_t
                                      char* outPayload, size_t payloadCap,
                                      size_t& outPayloadLen,
                                      uint8_t& outQos, uint16_t& outPacketId,
-                                     bool& outTruncated) {
+                                     bool& outTruncated,
+                                     bool* outRetained) {
     outPayloadLen = 0;
     outQos = 0;
     outPacketId = 0;
     outTruncated = false;
+    if (outRetained) *outRetained = false;
     if (!body || bodyLen < 2 || !outTopic || topicCap == 0 || !outPayload || payloadCap == 0) {
         return false;
     }
@@ -179,6 +181,7 @@ bool MqttClient::parsePublishPayload(uint8_t header, const uint8_t* body, size_t
     if (offset > bodyLen) return false;
 
     uint8_t qos = (header >> 1) & 0x03u;
+    const bool retained = (header & 0x01u) != 0u;
     uint16_t packetId = 0;
     if (qos > 0) {
         if (offset + 2u > bodyLen) return false;
@@ -204,6 +207,7 @@ bool MqttClient::parsePublishPayload(uint8_t header, const uint8_t* body, size_t
     outQos = qos;
     outPacketId = packetId;
     outTruncated = truncated;
+    if (outRetained) *outRetained = retained;
     return true;
 }
 
@@ -548,11 +552,12 @@ void MqttClient::handlePublishPacket(uint8_t header, const uint8_t* body, size_t
     uint8_t qos = 0;
     uint16_t packetId = 0;
     bool truncated = false;
+    bool retained = false;
 
     if (!parsePublishPayload(header, body, bodyLen,
                              topic, sizeof(topic),
                              payload, sizeof(payload),
-                             payloadLen, qos, packetId, truncated)) {
+                             payloadLen, qos, packetId, truncated, &retained)) {
         return;
     }
 
@@ -567,7 +572,7 @@ void MqttClient::handlePublishPacket(uint8_t header, const uint8_t* body, size_t
     }
 
     if (onMessage_) {
-        onMessage_(topic, payload, payloadLen, cbCtx_);
+        onMessage_(topic, payload, payloadLen, retained, cbCtx_);
     }
 }
 

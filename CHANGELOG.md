@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [4.1.0] - 2026-12-06
+
+### SECURITY & SAFETY
+- **Ignore Retained MQTT Messages on Command & Config Topics**: Inspect the MQTT fixed-header `RETAIN` bit (`header & 0x01`) on incoming `PUBLISH` packets and drop retained messages on `/command`, `/set-config`, `/set-threshold`, `/set-stealth`, and `/set-led-brightness` so a stray retained `open` or `reboot` can never re-trigger the garage door on Wi-Fi/broker reconnect (while keeping Home Assistant's retained `homeassistant/status` birth message working).
+- **Strict JSON & Config Input Validation (No Silent Truncation)**:
+  - Reject oversized (`> 31` chars) or non-printable-ASCII admin passwords (`apass`) and string config parameters (`nme`, `mqpw`, `mqus`, `hapfx`, `mqhost`, `ntp`) with HTTP `400` instead of silently truncating or stripping characters.
+  - Properly decode printable ASCII `\uXXXX` escapes (e.g. `\u0040` → `@`) and reject invalid/non-ASCII `\uXXXX` escapes or JSON values exceeding `127` bytes instead of silently dropping characters.
+  - Reject oversized `ssid`, `pass`, or `apass` values in SoftAP `/api/softap/configure`.
+- **Network-Gated OTA Trial Confirmation & Auto-Rollback Watchdog**: Confirm a trial OTA boot only after uptime ≥ `10 s`, the HTTP web server is actively bound and listening, and Wi-Fi STA has an IP (or SoftAP is active with no saved Wi-Fi). If saved Wi-Fi credentials exist and networking fails to come up within `120 s`, automatically reboot so the Stage-2 bootloader rolls back a broken build without needing USB recovery.
+- **Stage-2 Bootloader v2 Atomic A/B Control Sectors & Exact 2-Boot Limit**: Alternate swap control blocks across two SPI2 sectors (`0x0BF000` / `0x0BD000`) with a monotonic sequence number (`seq`) for true power-loss-safe swaps and fix the trial counter to strictly 2 boots. `ota_p1.cpp` auto-detects the installed bootloader ABI at `0x0802018E` so existing `v4.0.x` devices upgrade seamlessly via wireless OTA with zero USB re-flash required.
+- **Safer Build & CLI OTA Tooling**: Delegate root `make firmware`, `make flash`, and `make ota` safely to `freertos/` (moving legacy Device OS `0x080A0000` targets to `legacy-*` to prevent overwriting FreeRTOS flash), prompt interactively with hidden `getpass` input in `ota-upload.py` instead of passing `PASS=` in shell history, and document the app-vs-bootloader signing trust boundary in `SECURITY.md`.
+
+---
+
 ## [4.0.1] - 2026-12-05
 
 ### SECURITY & OTA HARDENING
@@ -192,6 +206,7 @@ Garadget Local Firmware v4.0.0 replaces legacy Particle Device OS 3.3.1 from the
 ### Fixed (vs. Legacy Garadget v1.26)
 - Eliminated `sprintf` buffer overflows, MQTT heap leaks on config reload, infinite blocking TCP socket reads, unsigned integer underflow in laser reflection math, and unverified EEPROM config loads (now CRC32-protected with 60s `ApplicationWatchdog` and boot-safe `PIN_RELAY` LOW).
 
+[4.1.0]: https://github.com/Krazy998/garadget-firmware/compare/v4.0.1...v4.1.0
 [4.0.1]: https://github.com/Krazy998/garadget-firmware/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/Krazy998/garadget-firmware/compare/v3.4.0...v4.0.0
 [3.4.0]: https://github.com/Krazy998/garadget-firmware/compare/v3.3.0...v3.4.0

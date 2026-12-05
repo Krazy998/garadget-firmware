@@ -376,14 +376,16 @@ flash-dfu: $(TARGET_BIN)
 	dfu-util -d 2b04:d008 -a 0 -s 0x08020000:leave -D "$(TARGET_BIN)"
 
 ifeq ($(filter ota,$(MAKECMDGOALS)),ota)
-  ifeq ($(and $(strip $(HOST)),$(strip $(PASS))),)
-    $(error Usage: make -C freertos ota HOST=<ip> PASS=<admin-pass>)
+  ifeq ($(strip $(HOST)),)
+    $(error Usage: make -C freertos ota HOST=<ip> [GARADGET_OTA_PASS=<pw> or interactive prompt])
   endif
-  export GARADGET_OTA_PASS := $(PASS)
+  ifneq ($(strip $(PASS)),)
+    export GARADGET_OTA_PASS := $(PASS)
+  endif
 endif
 
 ota: $(TARGET_OTA)
-	@test -n "$(HOST)" -a -n "$$GARADGET_OTA_PASS" || (echo "Usage: make -C freertos ota HOST=<ip> PASS=<admin-pass>" && exit 1)
+	@test -n "$(HOST)" || (echo "Usage: make -C freertos ota HOST=<ip> (prompts securely for password, or set GARADGET_OTA_PASS)" && exit 1)
 	@echo "==> Streaming $(TARGET_OTA) over HTTPS to https://$(HOST)/api/ota/* ..."
 	@python3 scripts/ota-upload.py "$(HOST)" "$(TARGET_OTA)"
 

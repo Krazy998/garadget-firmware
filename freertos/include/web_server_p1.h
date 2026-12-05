@@ -29,4 +29,7 @@ struct WebServerContext {
 /* Starts the dedicated FreeRTOS LwIP 2.2.1 HTTP server task on port 80. */
 void web_server_start(const WebServerContext& ctx);
 
+/* Returns true once the HTTP server socket is actively bound and listening. */
+bool web_server_is_ready();
+
 }  // namespace garadget_rtos

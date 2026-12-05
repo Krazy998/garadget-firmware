@@ -213,6 +213,17 @@ int ConfigManager::setParam(const char* key, const char* value, ConfigScope scop
     if (!key || !value) return -1;
     const bool allowFull = (scope == ConfigScope::Full);
 
+    auto isStrictAscii = [](const char* s, size_t maxLen) -> bool {
+        if (!s) return false;
+        size_t n = 0;
+        for (; s[n] != '\0'; ++n) {
+            unsigned char c = static_cast<unsigned char>(s[n]);
+            if (c < 0x20u || c > 0x7Eu) return false;
+            if (n >= maxLen) return false;
+        }
+        return true;
+    };
+
     if (std::strcmp(key, "ver") == 0 || std::strcmp(key, "sys") == 0 ||
         std::strcmp(key, "id") == 0 || std::strcmp(key, "ssid") == 0 ||
         std::strcmp(key, "ip") == 0 || std::strcmp(key, "mac") == 0 ||
@@ -224,11 +235,9 @@ int ConfigManager::setParam(const char* key, const char* value, ConfigScope scop
 
     if (std::strcmp(key, "nme") == 0) {
         if (!allowFull) return -1;
-        char clean[kDeviceNameCap];
-        sanitizeAscii(clean, sizeof(clean), value);
-        if (clean[0] == '\0') return -1;
-        if (std::strcmp(clean, cfg_.deviceName) == 0) return 0;
-        std::strncpy(cfg_.deviceName, clean, sizeof(cfg_.deviceName) - 1);
+        if (value[0] == '\0' || !isStrictAscii(value, sizeof(cfg_.deviceName) - 1)) return -1;
+        if (std::strcmp(value, cfg_.deviceName) == 0) return 0;
+        std::strncpy(cfg_.deviceName, value, sizeof(cfg_.deviceName) - 1);
         cfg_.deviceName[sizeof(cfg_.deviceName) - 1] = '\0';
         return 1;
     }
@@ -328,11 +337,10 @@ int ConfigManager::setParam(const char* key, const char* value, ConfigScope scop
 
     if (std::strcmp(key, "ntp") == 0) {
         if (!allowFull) return -1;
-        char clean[kNtpServerCap];
-        sanitizeAscii(clean, sizeof(clean), value);
-        if (!isValidHostOrEmpty(clean)) return -1;
-        if (std::strcmp(clean, cfg_.ntpServer) == 0) return 0;
-        std::strncpy(cfg_.ntpServer, clean, sizeof(cfg_.ntpServer) - 1);
+        if (!isStrictAscii(value, sizeof(cfg_.ntpServer) - 1)) return -1;
+        if (!isValidHostOrEmpty(value)) return -1;
+        if (std::strcmp(value, cfg_.ntpServer) == 0) return 0;
+        std::strncpy(cfg_.ntpServer, value, sizeof(cfg_.ntpServer) - 1);
         cfg_.ntpServer[sizeof(cfg_.ntpServer) - 1] = '\0';
         return 1;
     }
@@ -358,26 +366,20 @@ int ConfigManager::setParam(const char* key, const char* value, ConfigScope scop
 
     if (std::strcmp(key, "hapfx") == 0) {
         if (!allowFull) return -1;
-        char clean[kHaPrefixCap];
-        sanitizeAscii(clean, sizeof(clean), value);
-        if (clean[0] == '\0') return -1;
-        for (size_t i = 0; clean[i]; ++i) {
-            if (clean[i] == '+' || clean[i] == '#' || clean[i] == ' ') return -1;
+        if (value[0] == '\0' || !isStrictAscii(value, sizeof(cfg_.haPrefix) - 1)) return -1;
+        for (size_t i = 0; value[i]; ++i) {
+            if (value[i] == '+' || value[i] == '#' || value[i] == ' ') return -1;
         }
-        if (std::strcmp(clean, cfg_.haPrefix) == 0) return 0;
-        std::strncpy(cfg_.haPrefix, clean, sizeof(cfg_.haPrefix) - 1);
+        if (std::strcmp(value, cfg_.haPrefix) == 0) return 0;
+        std::strncpy(cfg_.haPrefix, value, sizeof(cfg_.haPrefix) - 1);
         cfg_.haPrefix[sizeof(cfg_.haPrefix) - 1] = '\0';
         return 1;
     }
 
     if (std::strcmp(key, "mqip") == 0 || std::strcmp(key, "mqhost") == 0) {
         if (!allowFull) return -1;
-        char clean[kMqttHostCap];
-        sanitizeAscii(clean, sizeof(clean), value);
-        // Normalize legacy "0.0.0.0" to empty
-        if (std::strcmp(clean, "0.0.0.0") == 0) {
-            clean[0] = '\0';
-        }
+        if (!isStrictAscii(value, sizeof(cfg_.mqttHost) - 1)) return -1;
+        const char* clean = (std::strcmp(value, "0.0.0.0") == 0) ? "" : value;
         if (!isValidHostOrEmpty(clean)) return -1;
         if (std::strcmp(clean, cfg_.mqttHost) == 0) return 0;
         std::strncpy(cfg_.mqttHost, clean, sizeof(cfg_.mqttHost) - 1);
@@ -395,20 +397,18 @@ int ConfigManager::setParam(const char* key, const char* value, ConfigScope scop
 
     if (std::strcmp(key, "mqus") == 0) {
         if (!allowFull) return -1;
-        char clean[kMqttUserCap];
-        sanitizeAscii(clean, sizeof(clean), value);
-        if (std::strcmp(clean, cfg_.mqttUser) == 0) return 0;
-        std::strncpy(cfg_.mqttUser, clean, sizeof(cfg_.mqttUser) - 1);
+        if (!isStrictAscii(value, sizeof(cfg_.mqttUser) - 1)) return -1;
+        if (std::strcmp(value, cfg_.mqttUser) == 0) return 0;
+        std::strncpy(cfg_.mqttUser, value, sizeof(cfg_.mqttUser) - 1);
         cfg_.mqttUser[sizeof(cfg_.mqttUser) - 1] = '\0';
         return 1;
     }
 
     if (std::strcmp(key, "mqpw") == 0) {
         if (!allowFull) return -1;
-        char clean[kMqttPassCap];
-        sanitizeAscii(clean, sizeof(clean), value);
-        if (std::strcmp(clean, cfg_.mqttPass) == 0) return 0;
-        std::strncpy(cfg_.mqttPass, clean, sizeof(cfg_.mqttPass) - 1);
+        if (!isStrictAscii(value, sizeof(cfg_.mqttPass) - 1)) return -1;
+        if (std::strcmp(value, cfg_.mqttPass) == 0) return 0;
+        std::strncpy(cfg_.mqttPass, value, sizeof(cfg_.mqttPass) - 1);
         cfg_.mqttPass[sizeof(cfg_.mqttPass) - 1] = '\0';
         return 1;
     }
@@ -429,11 +429,10 @@ int ConfigManager::setParam(const char* key, const char* value, ConfigScope scop
 
     if (std::strcmp(key, "apass") == 0) {
         if (!allowFull) return -1;
-        char clean[kAdminPassCap];
-        sanitizeAscii(clean, sizeof(clean), value);
-        if (std::strlen(clean) < kMinAdminPassLen) return -1;
-        if (std::strcmp(clean, cfg_.adminPass) == 0) return 0;
-        std::strncpy(cfg_.adminPass, clean, sizeof(cfg_.adminPass) - 1);
+        if (!isStrictAscii(value, sizeof(cfg_.adminPass) - 1)) return -1;
+        if (std::strlen(value) < kMinAdminPassLen) return -1;
+        if (std::strcmp(value, cfg_.adminPass) == 0) return 0;
+        std::strncpy(cfg_.adminPass, value, sizeof(cfg_.adminPass) - 1);
         cfg_.adminPass[sizeof(cfg_.adminPass) - 1] = '\0';
         return 1;
     }

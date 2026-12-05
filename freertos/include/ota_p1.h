@@ -21,7 +21,9 @@ extern "C" {
  *
  * External 1 MB SPI2 NOR Flash (MX25L8006E):
  *   0x000000   - 0x09FFFF   (640 KB)               : OTA Staging / Automatic Rollback Backup Slot
- *   0x0BF000   - 0x0BFFFF   (  4 KB)               : Power-loss-safe OTA Control Block
+ *   0x0BD000   - 0x0BDFFF   (  4 KB)               : A/B OTA Control Block Slot B (boot v2+)
+ *   0x0BE000   - 0x0BEFFF   (  4 KB)               : UI Rollback Version Metadata
+ *   0x0BF000   - 0x0BFFFF   (  4 KB)               : A/B OTA Control Block Slot A
  *   0x0C0000   - 0x0FFFFF   (256 KB)               : LittleFS (UNTOUCHED across OTA)
  * ============================================================================ */
 
@@ -35,8 +37,10 @@ extern "C" {
 #define GARADGET_SCRATCH_SECTOR      11u
 
 #define GARADGET_OTA_SPI_BASE        0x000000UL
+#define GARADGET_OTA_CTRL_OFFSET_B   0x0BD000UL /* 4 KB Stage-2 A/B swap control block Slot B (boot v2+) */
 #define GARADGET_OTA_META_OFFSET     0x0BE000UL /* 4 KB UI rollback metadata (versioned backup) */
-#define GARADGET_OTA_CTRL_OFFSET     0x0BF000UL /* 4 KB Stage-2 swap control block (64 B, boot ABI) */
+#define GARADGET_OTA_CTRL_OFFSET     0x0BF000UL /* 4 KB Stage-2 A/B swap control block Slot A */
+#define GARADGET_BOOT_ABI_AB_CTRL    1002u      /* module_version in 0x0802018E supporting A/B ctrl */
 
 #define GARADGET_OTA_HDR_MAGIC       0x4F474447u /* "GDGO" */
 #define GARADGET_OTA_HDR_VERSION     1u          /* Legacy 64 B unsigned header */
@@ -100,7 +104,7 @@ typedef struct __attribute__((packed)) {
     uint32_t backup_size;    /* Previous image size (preserved for rollback) */
     uint8_t  sha256[32];     /* Expected SHA-256 of staged/trial image */
     char     fw_version[8];  /* Staged firmware version */
-    uint32_t reserved;       /* Reserved (0), pads control block to 64 bytes */
+    uint32_t seq;            /* Monotonic sequence number for atomic A/B control sectors (0 in boot v1) */
     uint32_t crc32;          /* IEEE 802.3 CRC32 over bytes [0 .. 60) */
 } garadget_ota_ctrl_t;
 
@@ -146,6 +150,8 @@ static inline bool garadget_ota_validate_header(const garadget_ota_header_t* hdr
 
 /* App-side OTA API (implemented in freertos/src/ota_p1.cpp) */
 bool ota_confirm_boot_if_trial(void);
+bool ota_is_trial_unconfirmed(void);
+bool ota_boot_supports_ab_ctrl(void);
 bool ota_read_ctrl(garadget_ota_ctrl_t* out);
 bool ota_read_meta(garadget_ota_meta_t* out);
 bool ota_verify_header_sig(const garadget_ota_header_v2_t* hdrV2);

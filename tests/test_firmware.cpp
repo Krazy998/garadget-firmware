@@ -1201,6 +1201,80 @@ void testPhase5aOtaHeaderAndVectors() {
     assert(!garadget_ota_validate_header(&bad));
 }
 
+void testStrictInputAndMqttRetain() {
+    // 1. MQTT RETAIN bit extraction & HaMqttBridge retained message policy
+    const uint8_t pubBody[] = {
+        0x00, 0x17, // topic len = 23 ("garadget/Garage/command")
+        'g','a','r','a','d','g','e','t','/','G','a','r','a','g','e','/','c','o','m','m','a','n','d',
+        'o','p','e','n'
+    };
+    char topic[64]{};
+    char payload[64]{};
+    size_t plen = 0;
+    uint8_t qos = 0;
+    uint16_t pid = 0;
+    bool trunc = false;
+    bool retained = false;
+
+    assert(MqttClient::parsePublishPayload(0x31u, pubBody, sizeof(pubBody),
+                                           topic, sizeof(topic), payload, sizeof(payload),
+                                           plen, qos, pid, trunc, &retained));
+    assert(retained == true);
+    assert(std::strcmp(topic, "garadget/Garage/command") == 0);
+    assert(std::strcmp(payload, "open") == 0);
+    assert(HaMqttBridge::shouldDropRetained(topic, "homeassistant", true, true));
+    assert(!HaMqttBridge::shouldDropRetained(topic, "homeassistant", true, false));
+    assert(HaMqttBridge::shouldDropRetained("garadget/Garage/set-config", "homeassistant", true, true));
+    assert(HaMqttBridge::shouldDropRetained("garadget/Garage/set-threshold", "homeassistant", true, true));
+    // Home Assistant birth topic MUST still be honored when retained
+    assert(!HaMqttBridge::shouldDropRetained("homeassistant/status", "homeassistant", true, true));
+    assert(HaMqttBridge::shouldDropRetained("homeassistant/status", "homeassistant", false, true));
+
+    assert(MqttClient::parsePublishPayload(0x30u, pubBody, sizeof(pubBody),
+                                           topic, sizeof(topic), payload, sizeof(payload),
+                                           plen, qos, pid, trunc, &retained));
+    assert(retained == false);
+
+    // 2. JSON \uXXXX decoding & strict overflow rejection
+    struct Capture { char val[128] = {}; } cap;
+    auto capCb = [](const char*, const char* v, bool, void* u) -> bool {
+        auto* c = static_cast<Capture*>(u);
+        std::snprintf(c->val, sizeof(c->val), "%s", v);
+        return true;
+    };
+    const char* asciiUni = "{\"apass\":\"p\\u0040ssword1\"}";
+    assert(parseFlatJsonObject(asciiUni, std::strlen(asciiUni), capCb, &cap));
+    assert(std::strcmp(cap.val, "p@ssword1") == 0);
+
+    // Non-ASCII \uXXXX and malformed \uXXXX must fail instead of dropping characters
+    const char* nonAsciiUni = "{\"apass\":\"pass\\u00e9word\"}";
+    assert(!parseFlatJsonObject(nonAsciiUni, std::strlen(nonAsciiUni), capCb, &cap));
+    const char* badHexUni = "{\"apass\":\"pass\\u00ZZword\"}";
+    assert(!parseFlatJsonObject(badHexUni, std::strlen(badHexUni), capCb, &cap));
+
+    // >127-char string value must fail instead of silently truncating
+    char overJson[200];
+    std::strcpy(overJson, "{\"nme\":\"");
+    std::memset(overJson + 8, 'A', 130);
+    std::strcpy(overJson + 138, "\"}");
+    assert(!parseFlatJsonObject(overJson, std::strlen(overJson), capCb, &cap));
+
+    // 3. ConfigManager::setParam rejects oversized and non-ASCII passwords/strings
+    ConfigManager cfg;
+    cfg.resetDefaults();
+    assert(cfg.setParam("apass", "ValidPass123!", ConfigScope::Full) == 1);
+    assert(std::strcmp(cfg.data().adminPass, "ValidPass123!") == 0);
+    // 40-char apass must be rejected (not silently truncated to 31)
+    assert(cfg.setParam("apass", "1234567890123456789012345678901234567890", ConfigScope::Full) == -1);
+    assert(std::strcmp(cfg.data().adminPass, "ValidPass123!") == 0);
+    // Non-ASCII apass must be rejected (not silently stripped)
+    assert(cfg.setParam("apass", "Pass\xC3\xA9word1", ConfigScope::Full) == -1);
+    assert(std::strcmp(cfg.data().adminPass, "ValidPass123!") == 0);
+    // Oversized deviceName (>31) and non-ASCII mqttPass rejected
+    assert(cfg.setParam("nme", "ThisDeviceNameIsWayLongerThanThirtyOneChars", ConfigScope::Full) == -1);
+    assert(cfg.setParam("mqpw", "bad\x7Fpass", ConfigScope::Full) == -1);
+}
+
 } // namespace
 
 int main() {
@@ -1217,6 +1291,7 @@ int main() {
     RUN_TEST(testHttpSecurityAndAcl);
     RUN_TEST(testHttpRequestParser);
     RUN_TEST(testPhase5aOtaHeaderAndVectors);
+    RUN_TEST(testStrictInputAndMqttRetain);
     std::printf("All %d test suites passed!\n", gTestsRun);
     return 0;
 }
