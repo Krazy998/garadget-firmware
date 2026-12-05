@@ -1,10 +1,7 @@
-name: Build & Test Garadget Local Firmware
+name: Legacy Device OS 3.3.1 Build (Manual)
 
 on:
-  push:
-    branches: [master, main]
-    tags: ["v*"]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
