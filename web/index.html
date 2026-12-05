@@ -21,6 +21,21 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px;ma
 .dot.ok{background:var(--accent)}.dot.warn{background:var(--warn)}.dot.err{background:var(--danger)}
 .icon-btn{background:var(--card);border:1px solid var(--border);color:var(--fg);border-radius:10px;padding:6px 10px;cursor:pointer;font-size:.85rem}
 .icon-btn:hover{background:var(--card2)}
+.seg{display:inline-flex;align-items:center;padding:3px;border-radius:999px;background:var(--card);border:1px solid var(--border);gap:2px}
+.seg button{display:inline-flex;align-items:center;gap:5px;border:none;background:transparent;color:var(--muted);padding:4px 10px;border-radius:999px;font-size:.78rem;font-weight:600;cursor:pointer;transition:background .15s,color .15s}
+.seg button svg{width:14px;height:14px;flex-shrink:0}
+.seg button:hover{color:var(--fg)}
+.seg button.active{background:var(--card2);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.22)}
+[data-theme="light"] .seg{background:var(--card2)}
+[data-theme="light"] .seg button.active{background:var(--card);box-shadow:0 1px 3px rgba(15,23,42,.12)}
+.perf-tbl{width:100%;border-collapse:collapse;font-size:.82rem;margin-top:12px}
+.perf-tbl th,.perf-tbl td{padding:7px 8px;text-align:left;border-bottom:1px solid var(--border)}
+.perf-tbl th{color:var(--muted);font-weight:600;font-size:.75rem;text-transform:uppercase;letter-spacing:.03em}
+.perf-tbl td.num,.perf-tbl th.num{text-align:right;font-family:ui-monospace,SFMono-Regular,monospace}
+.perf-tbl tr:last-child td{border-bottom:none}
+.cpu-bar{display:inline-block;width:54px;height:6px;background:var(--card2);border-radius:999px;overflow:hidden;vertical-align:middle;margin-right:6px}
+.cpu-bar i{display:block;height:100%;background:var(--accent);border-radius:999px}
+.sf-ok{color:var(--accent)}.sf-warn{color:var(--warn)}.sf-err{color:var(--danger)}
 nav{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:16px;border-bottom:1px solid var(--border)}
 nav button{background:none;border:none;color:var(--muted);padding:8px 14px;border-radius:10px;font-weight:600;font-size:.88rem;cursor:pointer;white-space:nowrap}
 nav button:hover{color:var(--fg);background:var(--card)}
@@ -82,7 +97,10 @@ nav button.active{color:#fff;background:var(--accent)}
     <div class="pills">
       <span class="pill"><span class="dot" id="dotWifi"></span><span id="pillWifi">Wi-Fi</span></span>
       <span class="pill"><span class="dot" id="dotMqtt"></span><span id="pillMqtt">MQTT</span></span>
-      <button class="icon-btn" id="themeBtn" title="Toggle Theme">Theme</button>
+      <div class="seg" role="group" aria-label="Theme">
+        <button type="button" id="thDark" onclick="setTheme('dark')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>Dark</button>
+        <button type="button" id="thLight" onclick="setTheme('light')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>Light</button>
+      </div>
     </div>
   </header>
 
@@ -232,6 +250,22 @@ nav button.active{color:#fff;background:var(--accent)}
       <h2>Device &amp; Network Info</h2>
       <dl class="kv" id="sysInfo"></dl>
     </div>
+    <div class="card" id="perfCard" style="display:none">
+      <h2>OS Performance &amp; Diagnostics <button class="icon-btn" onclick="pollPerf()">Refresh</button></h2>
+      <div class="stats" style="margin-top:0">
+        <div class="stat"><span>CPU Load</span><strong id="perfCpu">--%</strong><span id="perfIdle" style="margin-top:2px">--% idle</span></div>
+        <div class="stat"><span>Heap Free</span><strong id="perfHeap">--</strong><span id="perfHeapMin" style="margin-top:2px">min --</span></div>
+        <div class="stat"><span>LittleFS Flash</span><strong id="perfFs">--</strong><span style="margin-top:2px">256 KB partition</span></div>
+        <div class="stat"><span>Wi-Fi Frames</span><strong id="perfEth">--</strong><span id="perfRssi" style="margin-top:2px">-- dBm</span></div>
+      </div>
+      <div class="code-box" id="perfMqtt" style="margin-top:10px">MQTT Transport: --</div>
+      <div style="overflow-x:auto">
+        <table class="perf-tbl">
+          <thead><tr><th>Task</th><th class="num">Prio</th><th class="num">CPU</th><th class="num">Stack Free</th></tr></thead>
+          <tbody id="perfTasks"></tbody>
+        </table>
+      </div>
+    </div>
     <div class="card">
       <h2>IP &amp; DNS Configuration</h2>
       <div class="field">
@@ -338,13 +372,17 @@ function toast(msg,err){
 function setTheme(th){
   document.documentElement.setAttribute('data-theme',th);
   localStorage.setItem('g_theme',th);
+  $('thDark').classList.toggle('active',th!=='light');
+  $('thLight').classList.toggle('active',th==='light');
+  $('thDark').setAttribute('aria-pressed',String(th!=='light'));
+  $('thLight').setAttribute('aria-pressed',String(th==='light'));
 }
 setTheme(localStorage.getItem('g_theme')||(matchMedia('(prefers-color-scheme:light)').matches?'light':'dark'));
-$('themeBtn').onclick=()=>setTheme(document.documentElement.getAttribute('data-theme')==='light'?'dark':'light');
 
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('#tabs button,.tab').forEach(el=>el.classList.remove('active'));
   b.classList.add('active');$('tab-'+b.dataset.tab).classList.add('active');
+  if(b.dataset.tab==='sys')pollPerf();
 });
 
 async function api(path,method='GET',body=null){
@@ -422,6 +460,32 @@ async function pollStatus(){
       ['Uptime',s.uptime],['Free RAM',Math.round(s.freeMem/1024)+' KB'],['NTP Synced',s.ntpSynced?'Yes':'No']
     ];
     $('sysInfo').innerHTML=info.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v||'-')}</dd>`).join('');
+    if($('tab-sys').classList.contains('active'))pollPerf();
+  }catch(e){}
+}
+
+async function pollPerf(){
+  if($('authModal').style.display==='flex'||$('setupModal').style.display==='flex'||!authToken)return;
+  try{
+    const p=await api('/api/perf');
+    $('perfCard').style.display='block';
+    const act=(p.cpuActive/10).toFixed(1),idl=(p.idle/10).toFixed(1);
+    const cpuEl=$('perfCpu');
+    cpuEl.textContent=act+'%';
+    cpuEl.className=p.cpuActive>850?'sf-err':p.cpuActive>600?'sf-warn':'sf-ok';
+    $('perfIdle').textContent=idl+'% idle';
+    $('perfHeap').textContent=(p.heapFree/1024).toFixed(1)+' KB';
+    $('perfHeapMin').textContent='min '+(p.heapMin/1024).toFixed(1)+' / '+Math.round(p.heapTotal/1024)+' KB';
+    $('perfFs').textContent=p.fsUsed+' / '+p.fsTotal+' blk';
+    $('perfEth').textContent=p.ethTx+' / '+p.ethRx;
+    $('perfRssi').textContent='TX / RX · '+p.rssi+' dBm';
+    $('perfMqtt').textContent='MQTT Transport: '+(p.mqttTcp||'-')+' · Last CONNACK: '+p.mqttAck;
+    $('perfTasks').innerHTML=(p.tasks||[]).map(t=>{
+      const pct=(t.cpu/10).toFixed(1);
+      const w=Math.min(100,t.cpu/10);
+      const sc=t.sf<256?'sf-err':t.sf<512?'sf-warn':'sf-ok';
+      return `<tr><td><strong>${esc(t.n)}</strong></td><td class="num">${t.p}</td><td class="num"><span class="cpu-bar"><i style="width:${w}%"></i></span>${pct}%</td><td class="num ${sc}">${t.sf} B</td></tr>`;
+    }).join('');
   }catch(e){}
 }
 

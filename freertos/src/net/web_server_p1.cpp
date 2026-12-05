@@ -1,4 +1,5 @@
 #include "web_server_p1.h"
+#include "fs_p1.h"
 #include "net_p1.h"
 #include "p1_board.h"
 
@@ -287,6 +288,74 @@ void handle_client(int sock) {
         w.endArray();
         w.endObject();
         xSemaphoreGiveRecursive(g_ctx.appMutex);
+
+        send_text_response(sock, 200, "OK", "application/json", w.c_str(), w.length());
+    } else if (std::strcmp(method, "GET") == 0 && std::strcmp(path, "/api/perf") == 0) {
+        TaskStatus_t tasks[12];
+        uint32_t totalRunTime = 0;
+        const UBaseType_t count = uxTaskGetSystemState(tasks, sizeof(tasks) / sizeof(tasks[0]), &totalRunTime);
+        if (totalRunTime == 0u) totalRunTime = 1u;
+
+        /* Deterministic sort: highest priority first, IDLE at bottom */
+        for (UBaseType_t i = 0; i < count; ++i) {
+            for (UBaseType_t j = i + 1; j < count; ++j) {
+                const bool swapIt = (tasks[j].uxCurrentPriority > tasks[i].uxCurrentPriority) ||
+                                    (tasks[j].uxCurrentPriority == tasks[i].uxCurrentPriority &&
+                                     std::strcmp(tasks[j].pcTaskName, tasks[i].pcTaskName) < 0);
+                if (swapIt) {
+                    const TaskStatus_t tmp = tasks[i];
+                    tasks[i] = tasks[j];
+                    tasks[j] = tmp;
+                }
+            }
+        }
+
+        uint32_t idlePermille = 0;
+        for (UBaseType_t i = 0; i < count; ++i) {
+            if (std::strcmp(tasks[i].pcTaskName, "IDLE") == 0) {
+                idlePermille = static_cast<uint32_t>(
+                    (static_cast<uint64_t>(tasks[i].ulRunTimeCounter) * 1000ULL) / totalRunTime);
+                if (idlePermille > 1000u) idlePermille = 1000u;
+                break;
+            }
+        }
+        const uint32_t activePermille = (idlePermille <= 1000u) ? (1000u - idlePermille) : 0u;
+
+        uint32_t fsUsed = 0, fsTotal = 0;
+        fs_stats(&fsUsed, &fsTotal);
+        NetStatus ns{};
+        net_get_status(&ns);
+        char mqttTcp[64];
+        mqtt_tcp_last_status(mqttTcp, sizeof(mqttTcp));
+        const uint8_t mqttAck = g_ctx.mqtt ? g_ctx.mqtt->lastConnAck() : 0u;
+
+        garadget::JsonWriter w(g_resp_buf, sizeof(g_resp_buf));
+        w.beginObject();
+        w.keyUInt("cpuActive", activePermille);
+        w.keyUInt("idle", idlePermille);
+        w.keyUInt("heapFree", static_cast<uint32_t>(xPortGetFreeHeapSize()));
+        w.keyUInt("heapMin", static_cast<uint32_t>(xPortGetMinimumEverFreeHeapSize()));
+        w.keyUInt("heapTotal", static_cast<uint32_t>(configTOTAL_HEAP_SIZE));
+        w.keyUInt("fsUsed", fsUsed);
+        w.keyUInt("fsTotal", fsTotal);
+        w.keyUInt("ethTx", ns.ethTx);
+        w.keyUInt("ethRx", ns.ethRx);
+        w.keyInt("rssi", ns.rssi);
+        w.keyString("mqttTcp", mqttTcp);
+        w.keyUInt("mqttAck", mqttAck);
+        w.keyArray("tasks");
+        for (UBaseType_t i = 0; i < count; ++i) {
+            const uint32_t pm = static_cast<uint32_t>(
+                (static_cast<uint64_t>(tasks[i].ulRunTimeCounter) * 1000ULL) / totalRunTime);
+            w.beginObject();
+            w.keyString("n", tasks[i].pcTaskName);
+            w.keyUInt("p", static_cast<uint32_t>(tasks[i].uxCurrentPriority));
+            w.keyUInt("cpu", pm);
+            w.keyUInt("sf", static_cast<uint32_t>(tasks[i].usStackHighWaterMark * sizeof(StackType_t)));
+            w.endObject();
+        }
+        w.endArray();
+        w.endObject();
 
         send_text_response(sock, 200, "OK", "application/json", w.c_str(), w.length());
     } else if (std::strcmp(method, "GET") == 0 && std::strcmp(path, "/api/config") == 0) {
