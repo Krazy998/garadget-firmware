@@ -26,6 +26,9 @@ TINYUSB_COMMIT="dae3f9a366bfcddbf9dcf1b48d7500286a849539"
 LITTLEFS_TAG="v2.11.3"
 LITTLEFS_COMMIT="6cb4e86540eca0d9ba62500a298385c9d863c8be"
 
+LWIP_TAG="STABLE-2_2_1_RELEASE"
+LWIP_COMMIT="77dcd25a72509eb83f72b033d219b1d40cd8eb95"
+
 TMP_DIRS=()
 cleanup() {
     for d in "${TMP_DIRS[@]:-}"; do
@@ -76,6 +79,7 @@ clone_pinned "cmsis-device-f2"     "https://github.com/STMicroelectronics/cmsis-
 clone_pinned "stm32f2xx-hal-driver" "https://github.com/STMicroelectronics/stm32f2xx-hal-driver.git" "${HAL_F2_TAG}"  "${HAL_F2_COMMIT}"
 clone_pinned "tinyusb"             "https://github.com/hathach/tinyusb.git"                       "${TINYUSB_TAG}"    "${TINYUSB_COMMIT}"
 clone_pinned "littlefs"            "https://github.com/littlefs-project/littlefs.git"             "${LITTLEFS_TAG}"   "${LITTLEFS_COMMIT}"
+clone_pinned "lwip"                "https://github.com/lwip-tcpip/lwip.git"                       "${LWIP_TAG}"       "${LWIP_COMMIT}"
 
 echo ""
 echo "==> FreeRTOS dependencies ready in ${DEPS_DIR}"

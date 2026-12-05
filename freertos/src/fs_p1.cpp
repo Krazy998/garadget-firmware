@@ -14,6 +14,9 @@ namespace {
 
 constexpr const char* kConfigPath    = "/config.bin";
 constexpr const char* kConfigTmpPath = "/config.tmp";
+constexpr const char* kWifiPath      = "/wifi.bin";
+constexpr const char* kWifiTmpPath   = "/wifi.tmp";
+constexpr uint32_t    kWifiMagic     = 0x57494631u; /* "WIF1" */
 
 // Static buffers so LittleFS performs zero dynamic heap allocations
 alignas(4) uint8_t g_lfs_read_buf[256];
@@ -183,6 +186,80 @@ bool LittleFsConfigStorage::write(const void* src, size_t len) {
         return false;
     }
     return lfs_rename(&g_lfs, kConfigTmpPath, kConfigPath) == LFS_ERR_OK;
+}
+
+bool fs_wifi_load(WifiCredentials* out) {
+    if (!g_mounted || !out) {
+        return false;
+    }
+    FsLock lock;
+    lfs_file_t file;
+    struct lfs_file_config fcfg = {};
+    fcfg.buffer = g_lfs_file_buf;
+
+    if (lfs_file_opencfg(&g_lfs, &file, kWifiPath, LFS_O_RDONLY, &fcfg) != LFS_ERR_OK) {
+        return false;
+    }
+    WifiCredentials creds{};
+    const lfs_ssize_t got = lfs_file_read(&g_lfs, &file, &creds, sizeof(creds));
+    lfs_file_close(&g_lfs, &file);
+
+    if (got != static_cast<lfs_ssize_t>(sizeof(creds)) || creds.magic != kWifiMagic) {
+        return false;
+    }
+    creds.ssid[32] = '\0';
+    creds.pass[64] = '\0';
+    const uint32_t calc = garadget::ConfigManager::computeCrc32(&creds, sizeof(creds) - sizeof(creds.crc32));
+    if (calc != creds.crc32 || creds.ssid[0] == '\0') {
+        return false;
+    }
+    *out = creds;
+    return true;
+}
+
+bool fs_wifi_save(const char* ssid, const char* pass) {
+    if (!g_mounted || !ssid || ssid[0] == '\0') {
+        return false;
+    }
+    const size_t slen = std::strlen(ssid);
+    const size_t plen = pass ? std::strlen(pass) : 0u;
+    if (slen > 32u || plen > 64u) {
+        return false;
+    }
+
+    WifiCredentials creds{};
+    creds.magic = kWifiMagic;
+    std::memcpy(creds.ssid, ssid, slen);
+    if (plen > 0u) {
+        std::memcpy(creds.pass, pass, plen);
+    }
+    creds.crc32 = garadget::ConfigManager::computeCrc32(&creds, sizeof(creds) - sizeof(creds.crc32));
+
+    FsLock lock;
+    lfs_file_t file;
+    struct lfs_file_config fcfg = {};
+    fcfg.buffer = g_lfs_file_buf;
+
+    if (lfs_file_opencfg(&g_lfs, &file, kWifiTmpPath,
+                         LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC, &fcfg) != LFS_ERR_OK) {
+        return false;
+    }
+    const lfs_ssize_t wrote = lfs_file_write(&g_lfs, &file, &creds, sizeof(creds));
+    const int closeErr = lfs_file_close(&g_lfs, &file);
+    if (wrote != static_cast<lfs_ssize_t>(sizeof(creds)) || closeErr != LFS_ERR_OK) {
+        lfs_remove(&g_lfs, kWifiTmpPath);
+        return false;
+    }
+    return lfs_rename(&g_lfs, kWifiTmpPath, kWifiPath) == LFS_ERR_OK;
+}
+
+bool fs_wifi_clear() {
+    if (!g_mounted) {
+        return false;
+    }
+    FsLock lock;
+    const int err = lfs_remove(&g_lfs, kWifiPath);
+    return (err == LFS_ERR_OK || err == LFS_ERR_NOENT);
 }
 
 }  // namespace garadget_rtos

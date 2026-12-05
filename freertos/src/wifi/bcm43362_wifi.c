@@ -35,7 +35,6 @@ extern const uint32_t g_bcm43362_nvram_len;
 #define CCCR_IOEN                  0x02u
 #define CCCR_IORDY                 0x03u
 #define CCCR_INTEN                 0x04u
-#define CCCR_INTPEND               0x05u
 #define F1_F2_WATERMARK            0x10008u
 #define F1_FRAME_CONTROL           0x1000Du
 #define F1_CHIP_CLOCK_CSR          0x1000Eu
@@ -47,19 +46,43 @@ extern const uint32_t g_bcm43362_nvram_len;
 #define SDPCM_CHAN_CTRL            0u
 #define SDPCM_CHAN_EVENT           1u
 #define SDPCM_CHAN_DATA            2u
+#define BDC_HEADER_VER_2           0x20u
 
 #define WLC_UP                     2u
 #define WLC_SET_INFRA              20u
+#define WLC_SET_AUTH               22u
+#define WLC_SET_SSID               26u
+#define WLC_DISASSOC               52u
+#define WLC_GET_RSSI               127u
+#define WLC_SET_WSEC               134u
+#define WLC_SET_WPA_AUTH           165u
 #define WLC_GET_VAR                262u
 #define WLC_SET_VAR                263u
+#define WLC_SET_WSEC_PMK           268u
+
+#define WSEC_NONE                  0x0000u
+#define WSEC_TKIP_AES              0x0006u /* TKIP_ENABLED (2) | AES_ENABLED (4) */
+#define WPA_AUTH_DISABLED          0x0000u
+#define WPA2_AUTH_PSK              0x0080u
+#define WSEC_PASSPHRASE_FLAG       0x0001u
 
 #define CDCF_IOC_SET               0x02u
 #define CDCF_IOC_ID_SHIFT          16u
 #define CDCF_IOC_ERROR             0x01u
 
+/* Broadcom async event codes */
+#define WLC_E_SET_SSID             0u
+#define WLC_E_DEAUTH_IND           6u
+#define WLC_E_DISASSOC_IND         12u
+#define WLC_E_LINK                 16u
+#define WLC_E_PSK_SUP              46u
 #define WLC_E_ESCAN_RESULT         69u
+
 #define WLC_E_STATUS_SUCCESS       0u
 #define WLC_E_STATUS_PARTIAL       8u
+#define WLC_EVENT_MSG_LINK         0x0001u
+#define WLC_SUP_KEYED              6u
+#define WLC_SUP_TIMEOUT            10u
 
 #define DOT11_CAP_PRIVACY          0x0010u
 #define DOT11_IE_RSN               0x30u
@@ -91,11 +114,16 @@ typedef struct __attribute__((packed)) {
     uint8_t data_offset; /* in 32-bit words */
 } bdc_hdr_t;
 
-/* Natural ARM32 alignment matches BCM43362 wwd_wlioctl.h */
 typedef struct {
     uint32_t SSID_len;
     uint8_t  SSID[32];
 } wlc_ssid_t;
+
+typedef struct {
+    uint16_t key_len;
+    uint16_t flags;
+    uint8_t  key[64];
+} wsec_pmk_t;
 
 typedef struct {
     wlc_ssid_t ssid;
@@ -153,17 +181,16 @@ typedef struct {
     uint16_t bss_count;
 } wl_escan_result_hdr_t;
 
-/* Broadcom event packet (fields inside wl_event_msg_t are BIG-ENDIAN) */
 typedef struct __attribute__((packed)) {
     uint8_t  dst[6];
     uint8_t  src[6];
-    uint16_t ethertype;     /* 0x886C big-endian */
-    uint16_t subtype;       /* 0x8001 big-endian */
+    uint16_t ethertype;
+    uint16_t subtype;
     uint16_t bcm_len;
     uint8_t  bcm_ver;
-    uint8_t  oui[3];        /* 00:10:18 */
-    uint16_t usr_subtype;   /* 0x0001 big-endian */
-    /* wl_event_msg_t (48 bytes) */
+    uint8_t  oui[3];
+    uint16_t usr_subtype;
+    /* wl_event_msg_t (48 bytes, BIG-ENDIAN) */
     uint16_t version;
     uint16_t flags;
     uint32_t event_type;
@@ -182,9 +209,21 @@ static SemaphoreHandle_t s_wifi_mutex = NULL;
 
 static bcm_wifi_info_t s_info;
 static uint8_t  s_tx_seq = 0;
+static uint8_t  s_tx_max_seq = 1;
 static uint16_t s_ioctl_id = 1;
 static uint8_t  s_tx_buf[1600] __attribute__((aligned(4)));
 static uint8_t  s_rx_buf[2048] __attribute__((aligned(4)));
+
+static bcm_eth_rx_cb_t s_eth_rx_cb = NULL;
+static bcm_link_cb_t   s_link_cb   = NULL;
+static void*           s_cb_ctx    = NULL;
+
+/* Active join tracking state (protected by s_wifi_mutex) */
+static bool s_join_in_progress = false;
+static bool s_join_need_psk    = false;
+static bool s_join_ssid_ok     = false;
+static bool s_join_failed      = false;
+static bool s_link_notified    = false;
 
 static uint16_t be16(uint16_t v) {
     return (uint16_t)((v >> 8) | (v << 8));
@@ -210,6 +249,20 @@ static void lock_wifi(void) {
 static void unlock_wifi(void) {
     if (s_wifi_mutex && xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED) {
         xSemaphoreGive(s_wifi_mutex);
+    }
+}
+
+static void notify_link_state_locked(bool up) {
+    if (s_link_notified == up) {
+        return;
+    }
+    s_link_notified = up;
+    bcm_link_cb_t cb = s_link_cb;
+    void* ctx = s_cb_ctx;
+    if (cb) {
+        unlock_wifi();
+        cb(up, ctx);
+        lock_wifi();
     }
 }
 
@@ -253,11 +306,109 @@ static bool reset_core(uint32_t wrapper_base) {
     return true;
 }
 
-/* Read one SDPCM frame from SDIO F2. Returns:
- *  > 0 : frame length in bytes (copied into s_rx_buf)
- *    0 : no frame pending
- *   -1 : bus/frametag error */
-static int sdpcm_read_frame(void) {
+static void handle_async_event_locked(const uint8_t* frame, size_t len) {
+    const sdpcm_hdr_t* sdpcm = (const sdpcm_hdr_t*)frame;
+    if (len < sdpcm->hdr_len + sizeof(bdc_hdr_t)) {
+        return;
+    }
+    const bdc_hdr_t* bdc = (const bdc_hdr_t*)(frame + sdpcm->hdr_len);
+    const size_t eth_off = (size_t)sdpcm->hdr_len + sizeof(bdc_hdr_t) + ((size_t)bdc->data_offset * 4u);
+    if (eth_off + sizeof(bcm_event_pkt_t) > len) {
+        return;
+    }
+
+    const bcm_event_pkt_t* ev = (const bcm_event_pkt_t*)(frame + eth_off);
+    if (be16(ev->ethertype) != 0x886Cu) {
+        return;
+    }
+
+    const uint32_t ev_type   = be32(ev->event_type);
+    const uint32_t ev_status = be32(ev->status);
+    const uint16_t ev_flags  = be16(ev->flags);
+
+    switch (ev_type) {
+        case WLC_E_SET_SSID:
+            ++s_info.join_events;
+            if (ev_status == WLC_E_STATUS_SUCCESS) {
+                s_join_ssid_ok = true;
+            } else {
+                s_join_failed = true;
+                s_info.link_up = false;
+                s_info.psk_keyed = false;
+                notify_link_state_locked(false);
+            }
+            break;
+
+        case WLC_E_LINK:
+            ++s_info.join_events;
+            if ((ev_flags & WLC_EVENT_MSG_LINK) != 0u) {
+                s_info.link_up = true;
+                if (!s_join_need_psk || s_info.psk_keyed) {
+                    notify_link_state_locked(true);
+                }
+            } else {
+                s_info.link_up = false;
+                s_info.psk_keyed = false;
+                notify_link_state_locked(false);
+            }
+            break;
+
+        case WLC_E_PSK_SUP:
+            ++s_info.join_events;
+            if (ev_status == WLC_SUP_KEYED) {
+                s_info.psk_keyed = true;
+                if (s_info.link_up) {
+                    notify_link_state_locked(true);
+                }
+            } else if (ev_status == WLC_SUP_TIMEOUT) {
+                s_join_failed = true;
+                s_info.psk_keyed = false;
+            }
+            break;
+
+        case WLC_E_DEAUTH_IND:
+        case WLC_E_DISASSOC_IND:
+            ++s_info.join_events;
+            s_info.link_up = false;
+            s_info.psk_keyed = false;
+            notify_link_state_locked(false);
+            break;
+
+        default:
+            break;
+    }
+}
+
+static void handle_data_frame_locked(const uint8_t* frame, size_t len) {
+    const sdpcm_hdr_t* sdpcm = (const sdpcm_hdr_t*)frame;
+    if (len < sdpcm->hdr_len + sizeof(bdc_hdr_t)) {
+        return;
+    }
+    const bdc_hdr_t* bdc = (const bdc_hdr_t*)(frame + sdpcm->hdr_len);
+    const size_t eth_off = (size_t)sdpcm->hdr_len + sizeof(bdc_hdr_t) + ((size_t)bdc->data_offset * 4u);
+    if (eth_off + 14u > len) {
+        return;
+    }
+    const size_t eth_len = len - eth_off;
+    ++s_info.eth_rx_frames;
+
+    bcm_eth_rx_cb_t cb = s_eth_rx_cb;
+    void* ctx = s_cb_ctx;
+    if (cb) {
+        /* Copy Ethernet payload out before unlocking so re-entrant TX from LwIP is safe */
+        static uint8_t s_eth_deliver[1600];
+        if (eth_len <= sizeof(s_eth_deliver)) {
+            memcpy(s_eth_deliver, frame + eth_off, eth_len);
+            unlock_wifi();
+            cb(s_eth_deliver, eth_len, ctx);
+            lock_wifi();
+        }
+    }
+}
+
+/* Read one SDPCM frame from SDIO F2 into s_rx_buf.
+ * Returns >0 (frame len), 0 (empty FIFO), or -1 (bus error). */
+static int sdpcm_read_frame_locked(void) {
     uint16_t tag[2] = {0, 0};
     if (!bcm_sdio_f2_read((uint8_t*)tag, 4)) {
         return -1;
@@ -265,7 +416,7 @@ static int sdpcm_read_frame(void) {
     const uint16_t len = tag[0];
     const uint16_t inv = tag[1];
     if ((len | inv) == 0u) {
-        return 0; /* Empty FIFO */
+        return 0;
     }
     if ((uint16_t)(len ^ inv) != 0xFFFFu || len < sizeof(sdpcm_hdr_t) || len > sizeof(s_rx_buf)) {
         bcm_sdio_cmd52_write(BCM_SDIO_FUNC_1, F1_FRAME_CONTROL, SFC_RF_TERM);
@@ -279,7 +430,32 @@ static int sdpcm_read_frame(void) {
         return -1;
     }
     ++s_info.rx_frames;
+
+    const sdpcm_hdr_t* sdpcm = (const sdpcm_hdr_t*)s_rx_buf;
+    s_tx_max_seq = sdpcm->credit;
     return (int)len;
+}
+
+static bool wait_tx_credit_locked(uint32_t timeout_ms) {
+    const uint32_t start = xTaskGetTickCount();
+    while ((uint8_t)(s_tx_max_seq - s_tx_seq) == 0u) {
+        if ((xTaskGetTickCount() - start) >= pdMS_TO_TICKS(timeout_ms)) {
+            /* Allow fallback send so we never deadlock if credit counter wrapped */
+            return true;
+        }
+        const int rlen = sdpcm_read_frame_locked();
+        if (rlen > (int)sizeof(sdpcm_hdr_t)) {
+            const uint8_t chan = ((const sdpcm_hdr_t*)s_rx_buf)->chan_flags & 0x0Fu;
+            if (chan == SDPCM_CHAN_EVENT) {
+                handle_async_event_locked(s_rx_buf, (size_t)rlen);
+            } else if (chan == SDPCM_CHAN_DATA) {
+                handle_data_frame_locked(s_rx_buf, (size_t)rlen);
+            }
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(1));
+        }
+    }
+    return true;
 }
 
 static bool sdpcm_send_ioctl(uint32_t cmd, bool is_set, const void* in_data, size_t in_len,
@@ -289,6 +465,8 @@ static bool sdpcm_send_ioctl(uint32_t cmd, bool is_set, const void* in_data, siz
     if (total_len > sizeof(s_tx_buf)) {
         return false;
     }
+
+    wait_tx_credit_locked(100);
 
     memset(s_tx_buf, 0, total_len);
     const uint16_t req_id = ++s_ioctl_id;
@@ -318,15 +496,23 @@ static bool sdpcm_send_ioctl(uint32_t cmd, bool is_set, const void* in_data, siz
     const uint32_t start = xTaskGetTickCount();
     while ((xTaskGetTickCount() - start) < pdMS_TO_TICKS(timeout_ms)) {
         p1_iwdg_feed();
-        const int rlen = sdpcm_read_frame();
+        const int rlen = sdpcm_read_frame_locked();
         if (rlen <= 0) {
             vTaskDelay(pdMS_TO_TICKS(2));
             continue;
         }
         const sdpcm_hdr_t* rx_sdpcm = (const sdpcm_hdr_t*)s_rx_buf;
         const uint8_t chan = rx_sdpcm->chan_flags & 0x0Fu;
+        if (chan == SDPCM_CHAN_EVENT) {
+            handle_async_event_locked(s_rx_buf, (size_t)rlen);
+            continue;
+        }
+        if (chan == SDPCM_CHAN_DATA) {
+            handle_data_frame_locked(s_rx_buf, (size_t)rlen);
+            continue;
+        }
         if (chan != SDPCM_CHAN_CTRL) {
-            continue; /* Skip async events while awaiting IOCTL response */
+            continue;
         }
         if (rx_sdpcm->hdr_len < sizeof(sdpcm_hdr_t) ||
             (size_t)rlen < rx_sdpcm->hdr_len + sizeof(cdc_hdr_t)) {
@@ -374,6 +560,12 @@ static bool iovar_get(const char* name, void* out, size_t* out_len) {
     return sdpcm_send_ioctl(WLC_GET_VAR, false, name, nlen, out, out_len, 1000);
 }
 
+static void enable_event_bit(uint8_t evmask[16], uint32_t ev) {
+    if (ev < 128u) {
+        evmask[ev / 8u] |= (uint8_t)(1u << (ev % 8u));
+    }
+}
+
 static bcm_security_t parse_bss_security(const wl_bss_info_t* bss, size_t max_len) {
     bool has_rsn = false;
     bool has_wpa = false;
@@ -415,7 +607,6 @@ static void record_scan_bss(const wl_bss_info_t* bss, size_t avail,
     }
     const size_t slen = (bss->SSID_len <= 32u) ? bss->SSID_len : 32u;
 
-    /* Deduplicate by BSSID, updating RSSI if seen again */
     for (size_t i = 0; i < *count; ++i) {
         if (memcmp(results[i].bssid, bss->BSSID, 6) == 0) {
             if (bss->RSSI > results[i].rssi) {
@@ -443,6 +634,17 @@ static void record_scan_bss(const wl_bss_info_t* bss, size_t avail,
     (*count)++;
 }
 
+void bcm_wifi_set_callbacks(bcm_eth_rx_cb_t eth_cb, bcm_link_cb_t link_cb, void* ctx) {
+    if (s_wifi_mutex == NULL) {
+        s_wifi_mutex = xSemaphoreCreateMutexStatic(&s_wifi_mutex_buf);
+    }
+    lock_wifi();
+    s_eth_rx_cb = eth_cb;
+    s_link_cb   = link_cb;
+    s_cb_ctx    = ctx;
+    unlock_wifi();
+}
+
 bool bcm_wifi_init(void) {
     if (s_wifi_mutex == NULL) {
         s_wifi_mutex = xSemaphoreCreateMutexStatic(&s_wifi_mutex_buf);
@@ -451,9 +653,11 @@ bool bcm_wifi_init(void) {
     lock_wifi();
     memset(&s_info, 0, sizeof(s_info));
     s_tx_seq = 0;
+    s_tx_max_seq = 1;
     s_ioctl_id = 1;
+    s_join_in_progress = false;
+    s_link_notified = false;
 
-    /* 1. Power-cycle BCM43362, enumerate SDIO, switch to 4-bit 12 MHz, enable F1 + ALP */
     const char* sdio_stage = NULL;
     if (!bcm_sdio_init(&sdio_stage)) {
         set_stage(sdio_stage ? sdio_stage : "sdio_init");
@@ -461,7 +665,6 @@ bool bcm_wifi_init(void) {
         return false;
     }
 
-    /* 2. Read Chip ID from ChipCommon @ 0x18000000 */
     uint32_t chip_reg = 0;
     if (!bcm_sdio_bp_read32(CHIPCOMMON_BASE, &chip_reg)) {
         set_stage("read_chip_id");
@@ -476,7 +679,6 @@ bool bcm_wifi_init(void) {
         return false;
     }
 
-    /* 3. Halt ARM CM3 core and reset SOCSRAM */
     if (!disable_core(ARMCM3_WRAPPER_BASE)) {
         set_stage("disable_armcm3");
         unlock_wifi();
@@ -488,7 +690,6 @@ bool bcm_wifi_init(void) {
         return false;
     }
 
-    /* 4. Upload 43362A2 firmware to chip RAM @ 0x00000000 and verify first 64 bytes */
     if (!bcm_sdio_bp_write_buf(0x00000000u, g_bcm43362_fw, g_bcm43362_fw_len)) {
         set_stage("upload_fw");
         unlock_wifi();
@@ -502,7 +703,6 @@ bool bcm_wifi_init(void) {
         return false;
     }
 
-    /* 5. Upload P1 NVRAM to top of chip RAM (CHIP_RAM_SIZE - nvram_len) */
     const uint32_t nvram_addr = CHIP_RAM_SIZE - g_bcm43362_nvram_len;
     if (!bcm_sdio_bp_write_buf(nvram_addr, g_bcm43362_nvram, g_bcm43362_nvram_len)) {
         set_stage("upload_nvram");
@@ -510,14 +710,12 @@ bool bcm_wifi_init(void) {
         return false;
     }
 
-    /* 6. Release ARM CM3 core from reset -> boots 43362A2 radio firmware */
     if (!reset_core(ARMCM3_WRAPPER_BASE)) {
         set_stage("boot_armcm3");
         unlock_wifi();
         return false;
     }
 
-    /* 7. Request HT clock and wait for HT_AVAIL */
     if (!bcm_sdio_cmd52_write(BCM_SDIO_FUNC_1, F1_CHIP_CLOCK_CSR, SBSDIO_HT_AVAIL_REQ)) {
         set_stage("ht_clk_req");
         unlock_wifi();
@@ -540,7 +738,6 @@ bool bcm_wifi_init(void) {
         return false;
     }
 
-    /* 8. Enable Function 2 (WLAN SDPCM FIFO) and wait for firmware to assert F2_READY */
     if (!bcm_sdio_cmd52_write(BCM_SDIO_FUNC_0, CCCR_IOEN, 0x06u)) {
         set_stage("f2_enable");
         unlock_wifi();
@@ -562,7 +759,6 @@ bool bcm_wifi_init(void) {
         return false;
     }
 
-    /* 9. Configure F2 watermark & interrupts */
     bcm_sdio_cmd52_write(BCM_SDIO_FUNC_1, F1_F2_WATERMARK, 8u);
     bcm_sdio_cmd52_write(BCM_SDIO_FUNC_0, CCCR_INTEN, 0x07u);
     bcm_sdio_bp_write32(SDIO_INT_HOST_MASK, I_HMB_SW_MASK);
@@ -571,7 +767,6 @@ bool bcm_wifi_init(void) {
         bcm_sdio_bp_write32(SDIO_INT_STATUS, int_sta);
     }
 
-    /* 10. Query MAC address & firmware version over SDPCM IOCTL */
     size_t mac_len = sizeof(s_info.mac);
     if (!iovar_get("cur_etheraddr", s_info.mac, &mac_len)) {
         set_stage("ioctl_mac");
@@ -582,7 +777,6 @@ bool bcm_wifi_init(void) {
     size_t ver_len = sizeof(s_info.fw_version) - 1u;
     if (iovar_get("ver", s_info.fw_version, &ver_len)) {
         s_info.fw_version[ver_len] = '\0';
-        /* Trim trailing newlines from Broadcom version string */
         for (size_t i = 0; s_info.fw_version[i] != '\0'; ++i) {
             if (s_info.fw_version[i] == '\r' || s_info.fw_version[i] == '\n') {
                 s_info.fw_version[i] = ' ';
@@ -590,16 +784,21 @@ bool bcm_wifi_init(void) {
         }
     }
 
-    /* 11. Basic WLAN bring-up: disable MPC, enable infra mode, bring radio UP, enable ESCAN events */
     iovar_set_u32("mpc", 0u);
     iovar_set_u32("roam_off", 1u);
+    iovar_set_u32("bus:txglom", 0u);
     uint32_t infra = 1u;
     sdpcm_send_ioctl(WLC_SET_INFRA, true, &infra, sizeof(infra), NULL, NULL, 1000);
     sdpcm_send_ioctl(WLC_UP, true, NULL, 0, NULL, NULL, 1000);
 
     uint8_t evmask[16];
     memset(evmask, 0, sizeof(evmask));
-    evmask[WLC_E_ESCAN_RESULT / 8u] |= (uint8_t)(1u << (WLC_E_ESCAN_RESULT % 8u));
+    enable_event_bit(evmask, WLC_E_SET_SSID);
+    enable_event_bit(evmask, WLC_E_DEAUTH_IND);
+    enable_event_bit(evmask, WLC_E_DISASSOC_IND);
+    enable_event_bit(evmask, WLC_E_LINK);
+    enable_event_bit(evmask, WLC_E_PSK_SUP);
+    enable_event_bit(evmask, WLC_E_ESCAN_RESULT);
     iovar_set("event_msgs", evmask, sizeof(evmask));
 
     s_info.initialized = true;
@@ -615,6 +814,218 @@ void bcm_wifi_get_info(bcm_wifi_info_t* out) {
     unlock_wifi();
 }
 
+int bcm_wifi_poll(void) {
+    if (s_wifi_mutex == NULL) {
+        return 0;
+    }
+    lock_wifi();
+    if (!s_info.initialized) {
+        unlock_wifi();
+        return 0;
+    }
+
+    int processed = 0;
+    for (int i = 0; i < 16; ++i) {
+        const int rlen = sdpcm_read_frame_locked();
+        if (rlen <= 0) {
+            break;
+        }
+        ++processed;
+        if (rlen > (int)sizeof(sdpcm_hdr_t)) {
+            const uint8_t chan = ((const sdpcm_hdr_t*)s_rx_buf)->chan_flags & 0x0Fu;
+            if (chan == SDPCM_CHAN_DATA) {
+                handle_data_frame_locked(s_rx_buf, (size_t)rlen);
+            } else if (chan == SDPCM_CHAN_EVENT) {
+                handle_async_event_locked(s_rx_buf, (size_t)rlen);
+            }
+        }
+    }
+    unlock_wifi();
+    return processed;
+}
+
+bool bcm_wifi_send_eth(const uint8_t* frame, size_t len) {
+    if (!frame || len < 14u || (sizeof(sdpcm_hdr_t) + sizeof(bdc_hdr_t) + len) > sizeof(s_tx_buf)) {
+        return false;
+    }
+
+    lock_wifi();
+    if (!s_info.initialized || !s_info.link_up) {
+        unlock_wifi();
+        return false;
+    }
+
+    wait_tx_credit_locked(100);
+
+    const size_t total_len = sizeof(sdpcm_hdr_t) + sizeof(bdc_hdr_t) + len;
+    sdpcm_hdr_t* sdpcm = (sdpcm_hdr_t*)s_tx_buf;
+    memset(sdpcm, 0, sizeof(*sdpcm));
+    sdpcm->len        = (uint16_t)total_len;
+    sdpcm->inv_len    = (uint16_t)~total_len;
+    sdpcm->seq        = s_tx_seq++;
+    sdpcm->chan_flags = SDPCM_CHAN_DATA;
+    sdpcm->hdr_len    = sizeof(sdpcm_hdr_t);
+
+    bdc_hdr_t* bdc = (bdc_hdr_t*)(s_tx_buf + sizeof(sdpcm_hdr_t));
+    bdc->flags       = BDC_HEADER_VER_2;
+    bdc->priority    = 0u;
+    bdc->flags2      = 0u; /* Interface 0 = STA */
+    bdc->data_offset = 0u;
+
+    memcpy(s_tx_buf + sizeof(sdpcm_hdr_t) + sizeof(bdc_hdr_t), frame, len);
+
+    const bool ok = bcm_sdio_f2_write(s_tx_buf, total_len);
+    if (ok) {
+        ++s_info.tx_frames;
+        ++s_info.eth_tx_frames;
+    }
+    unlock_wifi();
+    return ok;
+}
+
+bool bcm_wifi_join(const char* ssid, const char* pass, uint32_t timeout_ms) {
+    if (!ssid || ssid[0] == '\0') {
+        return false;
+    }
+    const size_t ssid_len = strlen(ssid);
+    if (ssid_len > 32u) {
+        return false;
+    }
+    const size_t pass_len = pass ? strlen(pass) : 0u;
+    if (pass_len > 64u || (pass_len > 0u && pass_len < 8u)) {
+        return false;
+    }
+
+    lock_wifi();
+    if (!s_info.initialized) {
+        unlock_wifi();
+        return false;
+    }
+
+    /* Reset previous association cleanly */
+    sdpcm_send_ioctl(WLC_DISASSOC, true, NULL, 0, NULL, NULL, 500);
+    s_info.link_up = false;
+    s_info.psk_keyed = false;
+    s_join_in_progress = true;
+    s_join_need_psk = (pass_len > 0u);
+    s_join_ssid_ok = false;
+    s_join_failed = false;
+    notify_link_state_locked(false);
+
+    uint32_t infra = 1u;
+    uint32_t auth  = 0u; /* OPEN_AUTH */
+    sdpcm_send_ioctl(WLC_SET_INFRA, true, &infra, sizeof(infra), NULL, NULL, 1000);
+    sdpcm_send_ioctl(WLC_SET_AUTH, true, &auth, sizeof(auth), NULL, NULL, 1000);
+
+    if (pass_len > 0u) {
+        uint32_t wsec     = WSEC_TKIP_AES;
+        uint32_t wpa_auth = WPA2_AUTH_PSK;
+        iovar_set_u32("sup_wpa", 1u);
+        sdpcm_send_ioctl(WLC_SET_WSEC, true, &wsec, sizeof(wsec), NULL, NULL, 1000);
+        sdpcm_send_ioctl(WLC_SET_WPA_AUTH, true, &wpa_auth, sizeof(wpa_auth), NULL, NULL, 1000);
+
+        wsec_pmk_t pmk;
+        memset(&pmk, 0, sizeof(pmk));
+        pmk.key_len = (uint16_t)pass_len;
+        pmk.flags   = WSEC_PASSPHRASE_FLAG;
+        memcpy(pmk.key, pass, pass_len);
+        if (!sdpcm_send_ioctl(WLC_SET_WSEC_PMK, true, &pmk, sizeof(pmk), NULL, NULL, 1000)) {
+            set_stage("join_pmk_err");
+            s_join_in_progress = false;
+            unlock_wifi();
+            return false;
+        }
+    } else {
+        uint32_t wsec     = WSEC_NONE;
+        uint32_t wpa_auth = WPA_AUTH_DISABLED;
+        iovar_set_u32("sup_wpa", 0u);
+        sdpcm_send_ioctl(WLC_SET_WSEC, true, &wsec, sizeof(wsec), NULL, NULL, 1000);
+        sdpcm_send_ioctl(WLC_SET_WPA_AUTH, true, &wpa_auth, sizeof(wpa_auth), NULL, NULL, 1000);
+    }
+
+    wlc_ssid_t wssid;
+    memset(&wssid, 0, sizeof(wssid));
+    wssid.SSID_len = (uint32_t)ssid_len;
+    memcpy(wssid.SSID, ssid, ssid_len);
+    if (!sdpcm_send_ioctl(WLC_SET_SSID, true, &wssid, sizeof(wssid), NULL, NULL, 1000)) {
+        set_stage("join_ssid_err");
+        s_join_in_progress = false;
+        unlock_wifi();
+        return false;
+    }
+
+    set_stage("joining");
+    const uint32_t start = xTaskGetTickCount();
+    bool joined = false;
+    while ((xTaskGetTickCount() - start) < pdMS_TO_TICKS(timeout_ms)) {
+        p1_iwdg_feed();
+        const int rlen = sdpcm_read_frame_locked();
+        if (rlen > (int)sizeof(sdpcm_hdr_t)) {
+            const uint8_t chan = ((const sdpcm_hdr_t*)s_rx_buf)->chan_flags & 0x0Fu;
+            if (chan == SDPCM_CHAN_EVENT) {
+                handle_async_event_locked(s_rx_buf, (size_t)rlen);
+            } else if (chan == SDPCM_CHAN_DATA) {
+                handle_data_frame_locked(s_rx_buf, (size_t)rlen);
+            }
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+
+        if (s_info.link_up && (!s_join_need_psk || s_info.psk_keyed)) {
+            joined = true;
+            break;
+        }
+        if (s_join_failed) {
+            break;
+        }
+    }
+
+    s_join_in_progress = false;
+    if (joined) {
+        memcpy(s_info.ssid, ssid, ssid_len);
+        s_info.ssid[ssid_len] = '\0';
+        set_stage("connected");
+        notify_link_state_locked(true);
+    } else {
+        s_info.ssid[0] = '\0';
+        set_stage(s_join_failed ? "join_auth_fail" : "join_timeout");
+        notify_link_state_locked(false);
+    }
+
+    unlock_wifi();
+    return joined;
+}
+
+void bcm_wifi_disconnect(void) {
+    lock_wifi();
+    if (s_info.initialized) {
+        sdpcm_send_ioctl(WLC_DISASSOC, true, NULL, 0, NULL, NULL, 500);
+        s_info.link_up = false;
+        s_info.psk_keyed = false;
+        s_info.ssid[0] = '\0';
+        set_stage("disconnected");
+        notify_link_state_locked(false);
+    }
+    unlock_wifi();
+}
+
+bool bcm_wifi_get_rssi(int32_t* rssi_out) {
+    if (!rssi_out) return false;
+    lock_wifi();
+    if (!s_info.initialized || !s_info.link_up) {
+        unlock_wifi();
+        return false;
+    }
+    int32_t val = 0;
+    size_t len = sizeof(val);
+    const bool ok = sdpcm_send_ioctl(WLC_GET_RSSI, false, &val, sizeof(val), &val, &len, 500);
+    unlock_wifi();
+    if (ok) {
+        *rssi_out = val;
+    }
+    return ok;
+}
+
 int bcm_wifi_scan(bcm_scan_result_t* results, size_t max_results, uint32_t timeout_ms) {
     if (!results || max_results == 0) {
         return -1;
@@ -626,26 +1037,19 @@ int bcm_wifi_scan(bcm_scan_result_t* results, size_t max_results, uint32_t timeo
         return -1;
     }
 
-    /* Drain any stale queued F2 frames before starting scan */
-    for (int i = 0; i < 8; ++i) {
-        if (sdpcm_read_frame() <= 0) {
-            break;
-        }
-    }
-
     wl_escan_params_t ep;
     memset(&ep, 0, sizeof(ep));
     ep.version = 1u;
-    ep.action  = 1u; /* WL_SCAN_ACTION_START */
+    ep.action  = 1u;
     ep.sync_id = 0x1234u;
     memset(ep.params.bssid, 0xFF, 6);
-    ep.params.bss_type     = 2;   /* WL_BSSTYPE_ANY */
-    ep.params.scan_type    = 0;   /* Active scan */
+    ep.params.bss_type     = 2;
+    ep.params.scan_type    = 0;
     ep.params.nprobes      = 2;
     ep.params.active_time  = 40;
     ep.params.passive_time = 110;
     ep.params.home_time    = 45;
-    ep.params.channel_num  = 0;   /* All 2.4 GHz channels */
+    ep.params.channel_num  = 0;
 
     if (!iovar_set("escan", &ep, sizeof(ep) - sizeof(ep.params.channel_list))) {
         unlock_wifi();
@@ -656,7 +1060,7 @@ int bcm_wifi_scan(bcm_scan_result_t* results, size_t max_results, uint32_t timeo
     const uint32_t start = xTaskGetTickCount();
     while ((xTaskGetTickCount() - start) < pdMS_TO_TICKS(timeout_ms)) {
         p1_iwdg_feed();
-        const int rlen = sdpcm_read_frame();
+        const int rlen = sdpcm_read_frame_locked();
         if (rlen <= 0) {
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
@@ -664,6 +1068,10 @@ int bcm_wifi_scan(bcm_scan_result_t* results, size_t max_results, uint32_t timeo
 
         const sdpcm_hdr_t* sdpcm = (const sdpcm_hdr_t*)s_rx_buf;
         const uint8_t chan = sdpcm->chan_flags & 0x0Fu;
+        if (chan == SDPCM_CHAN_DATA) {
+            handle_data_frame_locked(s_rx_buf, (size_t)rlen);
+            continue;
+        }
         if (chan != SDPCM_CHAN_EVENT) {
             continue;
         }
@@ -680,7 +1088,9 @@ int bcm_wifi_scan(bcm_scan_result_t* results, size_t max_results, uint32_t timeo
         if (be16(ev->ethertype) != 0x886Cu) {
             continue;
         }
-        if (be32(ev->event_type) != WLC_E_ESCAN_RESULT) {
+        const uint32_t ev_type = be32(ev->event_type);
+        if (ev_type != WLC_E_ESCAN_RESULT) {
+            handle_async_event_locked(s_rx_buf, (size_t)rlen);
             continue;
         }
 
@@ -700,11 +1110,10 @@ int bcm_wifi_scan(bcm_scan_result_t* results, size_t max_results, uint32_t timeo
                 bss_off += bss->length;
             }
         } else if (ev_status == WLC_E_STATUS_SUCCESS) {
-            break; /* Scan complete */
+            break;
         }
     }
 
-    /* Sort strongest RSSI first */
     for (size_t i = 0; i < count; ++i) {
         for (size_t j = i + 1; j < count; ++j) {
             if (results[j].rssi > results[i].rssi) {

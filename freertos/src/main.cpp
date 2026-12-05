@@ -17,6 +17,7 @@
 #include "hal_p1_door.h"
 #include "bcm43362_sdio.h"
 #include "bcm43362_wifi.h"
+#include "net_p1.h"
 
 #include "core/alert_engine.h"
 #include "core/config.h"
@@ -75,7 +76,7 @@ StackType_t  g_btn_stack[192];
 
 TaskHandle_t g_wifi_task = nullptr;
 StaticTask_t g_wifi_tcb;
-StackType_t  g_wifi_stack[512];
+StackType_t  g_wifi_stack[640];
 
 /* Off-stack scratch buffers for CLI JSON & Wi-Fi scan results */
 char g_cli_json_buf[1024];
@@ -167,23 +168,24 @@ void update_status_led(uint32_t tick_idx, garadget::DoorStatus status, uint8_t s
 
 void print_help() {
     cdc_write(
-        "\r\nGaradget P1 — FreeRTOS Phase 2A Console\r\n"
+        "\r\nGaradget P1 — FreeRTOS Phase 2B Console\r\n"
         "Commands:\r\n"
-        "  help                     Show this help\r\n"
-        "  info                     Kernel, clocks, UID, heap, stacks, flash & Wi-Fi\r\n"
-        "  wifi info | scan | init  Inspect BCM43362 radio or scan 2.4 GHz networks\r\n"
-        "  status                   Door state, sensor reflection, ADC & alerts\r\n"
-        "  scan                     Force immediate optical/switch sensor scan\r\n"
-        "  open | close | stop | toggle   Trigger door controller & relay\r\n"
-        "  config                   Show active redacted DeviceConfig JSON\r\n"
-        "  set <key> <value>        Update config param & persist to LittleFS\r\n"
-        "  defaults                 Reset config to factory defaults & save\r\n"
-        "  flash                    Inspect SPI2 flash JEDEC ID & LittleFS files\r\n"
-        "  rng                      Read 4 STM32 hardware RNG 32-bit words\r\n"
-        "  btn                      Read Setup (M) button state\r\n"
-        "  led <r|g|b|c|w|off|auto> Override RGB LED or return to auto status\r\n"
-        "  dfu                      Reboot into Particle USB DFU Mode (yellow)\r\n"
-        "  reboot                   Normal system reset\r\n\r\n");
+        "  help                          Show this help\r\n"
+        "  info                          Kernel, clocks, UID, heap, stacks, flash & Wi-Fi\r\n"
+        "  wifi info | scan | init       Inspect BCM43362 radio or scan 2.4 GHz networks\r\n"
+        "  wifi join <ssid> [password]   Join Wi-Fi network & save credentials to LittleFS\r\n"
+        "  wifi forget                   Disconnect & clear saved Wi-Fi credentials\r\n"
+        "  net                           Show LwIP 2.2 IP, gateway, DNS, RSSI & SNTP time\r\n"
+        "  dns <host>                    Resolve hostname via LwIP 2.2 DNS\r\n"
+        "  sntp [server]                 Sync UTC/local clock via SNTPv4\r\n"
+        "  status                        Door state, sensor reflection, ADC & alerts\r\n"
+        "  scan                          Force immediate optical/switch sensor scan\r\n"
+        "  open | close | stop | toggle  Trigger door controller & relay\r\n"
+        "  config                        Show active redacted DeviceConfig JSON\r\n"
+        "  set <key> <value>             Update config param & persist to LittleFS\r\n"
+        "  defaults                      Reset config to factory defaults & save\r\n"
+        "  flash                         Inspect SPI2 flash JEDEC ID & LittleFS files\r\n"
+        "  rng | btn | led <...> | dfu | reboot\r\n\r\n");
 }
 
 void print_info() {
@@ -194,18 +196,20 @@ void print_info() {
     const bool fsOk = garadget_rtos::fs_stats(&usedBlocks, &totalBlocks);
     bcm_wifi_info_t wi;
     bcm_wifi_get_info(&wi);
+    garadget_rtos::NetStatus ns{};
+    garadget_rtos::net_get_status(&ns);
 
     char buf[768];
     std::snprintf(
         buf, sizeof(buf),
-        "\r\n=== Garadget P1 (FreeRTOS Phase 2A) ===\r\n"
-        "Firmware     : Garadget Local %s (FreeRTOS %s)\r\n"
+        "\r\n=== Garadget P1 (FreeRTOS Phase 2B) ===\r\n"
+        "Firmware     : Garadget Local %s (FreeRTOS %s + LwIP 2.2.1)\r\n"
         "MCU          : STM32F205RGY6 @ %lu Hz (26 MHz HSE)\r\n"
         "Flash Base   : 0x%08lX (Particle DFU preserved at 0x08000000)\r\n"
         "Device UID   : %s\r\n"
         "SPI2 Flash   : %s (JEDEC=0x%06lX)\r\n"
         "LittleFS     : %s (%lu / %lu blocks used, cfg=%s)\r\n"
-        "Wi-Fi Radio  : %s (chip=0x%04X rev=%u stage=%s MAC=%02X:%02X:%02X:%02X:%02X:%02X)\r\n"
+        "Wi-Fi / IP   : %s (stage=%s SSID=%.32s IP=%s MAC=%s)\r\n"
         "Uptime       : %lu ms\r\n"
         "Heap Free    : %u B (min ever: %u B)\r\n"
         "Stack HWM    : wdg=%u, door=%u, usb=%u, btn=%u, wifi=%u words\r\n\r\n",
@@ -220,11 +224,11 @@ void print_info() {
         static_cast<unsigned long>(usedBlocks),
         static_cast<unsigned long>(totalBlocks),
         g_config_loaded_from_fs ? "loaded" : "defaults",
-        wi.initialized ? "READY" : "NOT_READY",
-        static_cast<unsigned>(wi.chip_id),
-        static_cast<unsigned>(wi.chip_rev),
+        ns.linkUp ? "CONNECTED" : (ns.radioReady ? "READY" : "NOT_READY"),
         wi.last_stage,
-        wi.mac[0], wi.mac[1], wi.mac[2], wi.mac[3], wi.mac[4], wi.mac[5],
+        ns.ssid[0] ? ns.ssid : "-",
+        ns.ip,
+        ns.mac,
         static_cast<unsigned long>(now_ms()),
         static_cast<unsigned>(xPortGetFreeHeapSize()),
         static_cast<unsigned>(xPortGetMinimumEverFreeHeapSize()),
@@ -289,13 +293,15 @@ void handle_command(const char* cmd) {
         char buf[384];
         std::snprintf(
             buf, sizeof(buf),
-            "BCM43362     : %s (stage=%s, sdio_sta=0x%08lX r5=0x%08lX)\r\n"
+            "BCM43362     : %s (stage=%s, link=%s psk=%s, sdio_sta=0x%08lX r5=0x%08lX)\r\n"
             "Chip ID      : 0x%04X rev %u\r\n"
             "MAC Address  : %02X:%02X:%02X:%02X:%02X:%02X\r\n"
             "Radio FW     : %s\r\n"
-            "SDPCM Frames : tx=%lu rx=%lu scan_ev=%lu\r\n",
+            "SDPCM Frames : tx=%lu rx=%lu eth_tx=%lu eth_rx=%lu join_ev=%lu\r\n",
             wi.initialized ? "READY" : "NOT_READY",
             wi.last_stage,
+            wi.link_up ? "UP" : "DOWN",
+            wi.psk_keyed ? "KEYED" : "NO",
             static_cast<unsigned long>(bcm_sdio_last_sta()),
             static_cast<unsigned long>(bcm_sdio_last_r5()),
             static_cast<unsigned>(wi.chip_id),
@@ -304,8 +310,136 @@ void handle_command(const char* cmd) {
             wi.fw_version[0] ? wi.fw_version : "(none)",
             static_cast<unsigned long>(wi.tx_frames),
             static_cast<unsigned long>(wi.rx_frames),
-            static_cast<unsigned long>(wi.scan_events));
+            static_cast<unsigned long>(wi.eth_tx_frames),
+            static_cast<unsigned long>(wi.eth_rx_frames),
+            static_cast<unsigned long>(wi.join_events));
         cdc_write(buf);
+    } else if (std::strncmp(cmd, "wifi join ", 10) == 0) {
+        const char* args = cmd + 10;
+        const char* sp = std::strchr(args, ' ');
+        char ssid[33] = {};
+        const char* pass = "";
+        if (sp) {
+            const size_t slen = static_cast<size_t>(sp - args);
+            if (slen == 0 || slen > 32) {
+                cdc_write("ERROR: SSID must be 1..32 chars\r\n");
+                return;
+            }
+            std::memcpy(ssid, args, slen);
+            ssid[slen] = '\0';
+            pass = sp + 1;
+        } else {
+            const size_t slen = std::strlen(args);
+            if (slen == 0 || slen > 32) {
+                cdc_write("Usage: wifi join <ssid> [password]\r\n");
+                return;
+            }
+            std::memcpy(ssid, args, slen);
+            ssid[slen] = '\0';
+        }
+        cdc_write("Joining Wi-Fi network & saving to LittleFS...\r\n");
+        garadget::DeviceConfig cfgCopy{};
+        xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+        cfgCopy = g_cfg_mgr.data();
+        xSemaphoreGive(g_app_mutex);
+
+        const bool ok = garadget_rtos::net_wifi_join(ssid, pass, true, cfgCopy);
+        if (!ok) {
+            bcm_wifi_info_t wi;
+            bcm_wifi_get_info(&wi);
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "Join FAILED (stage=%s)\r\n", wi.last_stage);
+            cdc_write(buf);
+        } else {
+            cdc_write("Wi-Fi associated! Waiting up to 8s for IP...\r\n");
+            for (int i = 0; i < 40; ++i) {
+                vTaskDelay(pdMS_TO_TICKS(200));
+                garadget_rtos::NetStatus ns{};
+                garadget_rtos::net_get_status(&ns);
+                if (ns.hasIp) {
+                    char buf[160];
+                    std::snprintf(buf, sizeof(buf), "Connected! IP=%s GW=%s DNS=%s RSSI=%ld dBm\r\n",
+                                  ns.ip, ns.gateway, ns.dns, static_cast<long>(ns.rssi));
+                    cdc_write(buf);
+                    return;
+                }
+            }
+            cdc_write("Associated, still waiting for DHCP lease (run 'net' to check).\r\n");
+        }
+    } else if (std::strcmp(cmd, "wifi forget") == 0) {
+        garadget_rtos::net_wifi_forget();
+        cdc_write("Disconnected and cleared /wifi.bin\r\n");
+    } else if (std::strcmp(cmd, "net") == 0) {
+        garadget_rtos::NetStatus ns{};
+        garadget_rtos::net_get_status(&ns);
+        char timeBuf[48] = "unsynced";
+        if (ns.timeSynced) {
+            xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+            const auto& tz = g_cfg_mgr.timezone();
+            const int64_t localSec = static_cast<int64_t>(ns.unixTime) +
+                                     static_cast<int64_t>(tz.offsetMinutesForUtc(static_cast<time_t>(ns.unixTime))) * 60;
+            const uint32_t secOfDay = static_cast<uint32_t>((localSec % 86400 + 86400) % 86400);
+            const unsigned hh = static_cast<unsigned>(secOfDay / 3600u);
+            const unsigned mm = static_cast<unsigned>((secOfDay % 3600u) / 60u);
+            const unsigned ss = static_cast<unsigned>(secOfDay % 60u);
+            xSemaphoreGive(g_app_mutex);
+            std::snprintf(timeBuf, sizeof(timeBuf), "epoch=%lu local=%02u:%02u:%02u (via %s)",
+                          static_cast<unsigned long>(ns.unixTime), hh, mm, ss, ns.sntpServerIp);
+        }
+        char buf[384];
+        std::snprintf(
+            buf, sizeof(buf),
+            "Wi-Fi Link   : %s (SSID=%.32s RSSI=%ld dBm)\r\n"
+            "IP Mode      : %s\r\n"
+            "IP Address   : %s / %s\r\n"
+            "Gateway / DNS: %s / %s\r\n"
+            "MAC Address  : %s\r\n"
+            "Eth Packets  : tx=%lu rx=%lu\r\n"
+            "SNTP Time    : %s\r\n",
+            ns.linkUp ? "UP" : "DOWN",
+            ns.ssid[0] ? ns.ssid : "-",
+            static_cast<long>(ns.rssi),
+            ns.staticIpMode ? "Static" : "DHCP",
+            ns.ip, ns.netmask,
+            ns.gateway, ns.dns,
+            ns.mac,
+            static_cast<unsigned long>(ns.ethTx),
+            static_cast<unsigned long>(ns.ethRx),
+            timeBuf);
+        cdc_write(buf);
+    } else if (std::strncmp(cmd, "dns ", 4) == 0) {
+        const char* host = cmd + 4;
+        char ip[16];
+        if (garadget_rtos::net_dns_resolve(host, ip)) {
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "DNS %.48s -> %s\r\n", host, ip);
+            cdc_write(buf);
+        } else {
+            cdc_write("DNS lookup failed\r\n");
+        }
+    } else if (std::strcmp(cmd, "sntp") == 0 || std::strncmp(cmd, "sntp ", 5) == 0) {
+        char srv[64] = {};
+        if (std::strncmp(cmd, "sntp ", 5) == 0) {
+            std::snprintf(srv, sizeof(srv), "%s", cmd + 5);
+        } else {
+            xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+            std::snprintf(srv, sizeof(srv), "%s", g_cfg_mgr.data().ntpServer);
+            xSemaphoreGive(g_app_mutex);
+        }
+        if (srv[0] == '\0') {
+            cdc_write("No NTP server configured. Use 'set ntp <ip>' or 'sntp <ip>'.\r\n");
+            return;
+        }
+        uint32_t epoch = 0;
+        char ip[16] = {};
+        if (garadget_rtos::net_sntp_sync(srv, &epoch, ip)) {
+            char buf[128];
+            std::snprintf(buf, sizeof(buf), "SNTP synced via %s (%s): UTC epoch=%lu\r\n",
+                          srv, ip, static_cast<unsigned long>(epoch));
+            cdc_write(buf);
+        } else {
+            cdc_write("SNTP sync failed\r\n");
+        }
     } else if (std::strcmp(cmd, "wifi init") == 0) {
         cdc_write("Initializing BCM43362 over SDIO...\r\n");
         const bool ok = bcm_wifi_init();
@@ -373,10 +507,12 @@ void handle_command(const char* cmd) {
     } else if (std::strcmp(cmd, "config") == 0) {
         char uid[25];
         p1_unique_id_hex(uid);
+        garadget_rtos::NetStatus ns{};
+        garadget_rtos::net_get_status(&ns);
         xSemaphoreTake(g_app_mutex, portMAX_DELAY);
         const bool ok = g_cfg_mgr.toJson(g_cli_json_buf, sizeof(g_cli_json_buf),
                                          uid, "FreeRTOS " tskKERNEL_VERSION_NUMBER,
-                                         "", "0.0.0.0", "00:00:00:00:00:00");
+                                         ns.ssid, ns.ip, ns.mac);
         xSemaphoreGive(g_app_mutex);
         if (ok) {
             cdc_write(g_cli_json_buf);
@@ -409,6 +545,15 @@ void handle_command(const char* cmd) {
             g_door_hw.configureSensorMode(static_cast<garadget::SensorMode>(g_cfg_mgr.data().sensorMode));
             saved = g_cfg_mgr.save(g_fs_storage);
             g_alerts.onConfigUpdated(now_ms());
+            const garadget::DeviceConfig cfgSnap = g_cfg_mgr.data();
+            xSemaphoreGive(g_app_mutex);
+            if (std::strcmp(key, "ipm") == 0 || std::strcmp(key, "sip") == 0 ||
+                std::strcmp(key, "smask") == 0 || std::strcmp(key, "sgw") == 0 ||
+                std::strcmp(key, "sdns") == 0) {
+                garadget_rtos::net_apply_ip_config(cfgSnap);
+            }
+            cdc_write(saved ? "Updated & saved to LittleFS\r\n" : "Updated (WARNING: LittleFS save failed)\r\n");
+            return;
         }
         xSemaphoreGive(g_app_mutex);
 
@@ -527,7 +672,16 @@ void door_task(void* arg) {
         xSemaphoreTake(g_app_mutex, portMAX_DELAY);
         const uint32_t t = now_ms();
         g_door.tick(t);
-        g_alerts.tick(g_door.status(), t, false /* timeValid */, 0);
+        const bool timeValid = garadget_rtos::net_time_valid();
+        uint16_t localMin = 0;
+        if (timeValid) {
+            const uint32_t utc = garadget_rtos::net_unix_time();
+            const int64_t loc = static_cast<int64_t>(utc) +
+                                static_cast<int64_t>(g_cfg_mgr.timezone().offsetMinutesForUtc(static_cast<time_t>(utc))) * 60;
+            const uint32_t secOfDay = static_cast<uint32_t>((loc % 86400 + 86400) % 86400);
+            localMin = static_cast<uint16_t>(secOfDay / 60u);
+        }
+        g_alerts.tick(g_door.status(), t, timeValid, localMin);
         const auto st = g_door.status();
         const uint8_t stealth = g_cfg_mgr.data().ledStealth;
         const uint8_t bright = g_cfg_mgr.data().ledBrightness;
@@ -614,11 +768,23 @@ void button_task(void* arg) {
 
 void wifi_task(void* arg) {
     (void)arg;
-    /* Let door_task finish SPI flash + initial scan first, then bring up BCM43362 */
-    vTaskDelay(pdMS_TO_TICKS(400));
-    bcm_wifi_init();
+    /* Let door_task mount LittleFS and load DeviceConfig first */
+    vTaskDelay(pdMS_TO_TICKS(450));
+
+    garadget::DeviceConfig cfgCopy{};
+    xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+    cfgCopy = g_cfg_mgr.data();
+    xSemaphoreGive(g_app_mutex);
+
+    garadget_rtos::net_init(cfgCopy);
+
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        xSemaphoreTake(g_app_mutex, portMAX_DELAY);
+        cfgCopy = g_cfg_mgr.data();
+        xSemaphoreGive(g_app_mutex);
+
+        garadget_rtos::net_poll(cfgCopy);
+        vTaskDelay(pdMS_TO_TICKS(5));
     }
 }
 

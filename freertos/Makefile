@@ -11,6 +11,7 @@ CMSIS_F2     := $(DEPS_DIR)/cmsis-device-f2
 HAL_F2       := $(DEPS_DIR)/stm32f2xx-hal-driver
 TINYUSB_DIR  := $(DEPS_DIR)/tinyusb
 LITTLEFS_DIR := $(DEPS_DIR)/littlefs
+LWIP_DIR     := $(DEPS_DIR)/lwip
 
 CC           := $(TOOLCHAIN)/arm-none-eabi-gcc
 CXX          := $(TOOLCHAIN)/arm-none-eabi-g++
@@ -37,7 +38,8 @@ INCLUDES     := \
     -I$(FREERTOS_DIR)/include \
     -I$(FREERTOS_DIR)/portable/GCC/ARM_CM3 \
     -I$(TINYUSB_DIR)/src \
-    -I$(LITTLEFS_DIR)
+    -I$(LITTLEFS_DIR) \
+    -I$(LWIP_DIR)/src/include
 
 COMMON_FLAGS := $(CPU_FLAGS) $(DEFS) $(INCLUDES) \
                 -Os -g -ffunction-sections -fdata-sections \
@@ -57,7 +59,8 @@ APP_C_SRCS   := \
     src/sflash_p1.c \
     src/usb_descriptors.c \
     src/wifi/bcm43362_sdio.c \
-    src/wifi/bcm43362_wifi.c
+    src/wifi/bcm43362_wifi.c \
+    src/net/sys_arch.c
 
 GEN_DIR      := $(BUILD_DIR)/generated
 GEN_C_SRCS   := \
@@ -67,6 +70,7 @@ GEN_C_SRCS   := \
 APP_CXX_SRCS := \
     src/fs_p1.cpp \
     src/hal_p1_door.cpp \
+    src/net/net_p1.cpp \
     src/main.cpp
 
 # Shared portable Garadget core C++17 engine (reused directly from ../src/core/)
@@ -111,7 +115,40 @@ VENDOR_C_SRCS := \
     $(TINYUSB_DIR)/src/portable/synopsys/dwc2/dcd_dwc2.c \
     $(TINYUSB_DIR)/src/portable/synopsys/dwc2/dwc2_common.c \
     $(LITTLEFS_DIR)/lfs.c \
-    $(LITTLEFS_DIR)/lfs_util.c
+    $(LITTLEFS_DIR)/lfs_util.c \
+    $(LWIP_DIR)/src/core/init.c \
+    $(LWIP_DIR)/src/core/def.c \
+    $(LWIP_DIR)/src/core/dns.c \
+    $(LWIP_DIR)/src/core/inet_chksum.c \
+    $(LWIP_DIR)/src/core/ip.c \
+    $(LWIP_DIR)/src/core/mem.c \
+    $(LWIP_DIR)/src/core/memp.c \
+    $(LWIP_DIR)/src/core/netif.c \
+    $(LWIP_DIR)/src/core/pbuf.c \
+    $(LWIP_DIR)/src/core/raw.c \
+    $(LWIP_DIR)/src/core/stats.c \
+    $(LWIP_DIR)/src/core/sys.c \
+    $(LWIP_DIR)/src/core/tcp.c \
+    $(LWIP_DIR)/src/core/tcp_in.c \
+    $(LWIP_DIR)/src/core/tcp_out.c \
+    $(LWIP_DIR)/src/core/timeouts.c \
+    $(LWIP_DIR)/src/core/udp.c \
+    $(LWIP_DIR)/src/core/ipv4/acd.c \
+    $(LWIP_DIR)/src/core/ipv4/dhcp.c \
+    $(LWIP_DIR)/src/core/ipv4/etharp.c \
+    $(LWIP_DIR)/src/core/ipv4/icmp.c \
+    $(LWIP_DIR)/src/core/ipv4/ip4.c \
+    $(LWIP_DIR)/src/core/ipv4/ip4_addr.c \
+    $(LWIP_DIR)/src/core/ipv4/ip4_frag.c \
+    $(LWIP_DIR)/src/api/api_lib.c \
+    $(LWIP_DIR)/src/api/api_msg.c \
+    $(LWIP_DIR)/src/api/err.c \
+    $(LWIP_DIR)/src/api/netbuf.c \
+    $(LWIP_DIR)/src/api/netdb.c \
+    $(LWIP_DIR)/src/api/netifapi.c \
+    $(LWIP_DIR)/src/api/sockets.c \
+    $(LWIP_DIR)/src/api/tcpip.c \
+    $(LWIP_DIR)/src/netif/ethernet.c
 
 APP_OBJS     := $(patsubst %.c,$(BUILD_DIR)/app/%.o,$(APP_C_SRCS)) \
                 $(patsubst %.cpp,$(BUILD_DIR)/app/%.o,$(APP_CXX_SRCS))
