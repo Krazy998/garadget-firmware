@@ -1125,18 +1125,24 @@ void testHttpRequestParser() {
     assert(caConsumed == p.headerLen());
     assert(verifyCsrfProtection(p.rawHeaders(), p.headerLen(), "POST", "/api/tls/ca"));
 
-    // 9. TLS config flags (mqts, mqinsec, htpo) require Full scope and round-trip via JSON
+    // 9. TLS config flags (mqts, mqinsec, htps, htpo) require Full scope and round-trip via JSON
     ConfigManager tlsCfg;
     tlsCfg.resetDefaults();
     assert(tlsCfg.setParam("mqts", "1", ConfigScope::Operational) == -1);
     assert(tlsCfg.setParam("mqinsec", "1", ConfigScope::Operational) == -1);
+    assert(tlsCfg.setParam("htps", "1", ConfigScope::Operational) == -1);
     assert(tlsCfg.setParam("htpo", "1", ConfigScope::Operational) == -1);
     assert(tlsCfg.setParam("mqts", "1", ConfigScope::Full) == 1);
     assert(tlsCfg.setParam("mqinsec", "1", ConfigScope::Full) == 1);
+    assert(tlsCfg.setParam("htps", "1", ConfigScope::Full) == 1);
     assert(tlsCfg.setParam("htpo", "1", ConfigScope::Full) == 1);
     assert(tlsCfg.setParam("mqts", "2", ConfigScope::Full) == -1);
     assert(tlsCfg.data().tlsFlags == DeviceConfig::kTlsFlagMask);
     assert(tlsCfg.validate());
+    // Disabling HTTPS (htps=0) must automatically clear HTTP->HTTPS redirect (htpo)
+    assert(tlsCfg.setParam("htps", "0", ConfigScope::Full) == 1);
+    assert((tlsCfg.data().tlsFlags & DeviceConfig::kTlsFlagHttpsEnable) == 0);
+    assert((tlsCfg.data().tlsFlags & DeviceConfig::kTlsFlagHttpsOnly) == 0);
 }
 
 void testPhase5aOtaHeaderAndVectors() {

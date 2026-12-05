@@ -1,390 +1,588 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Garadget Local</title>
 <style>
-:root{--bg:#0f172a;--card:#1e293b;--card2:#263348;--fg:#f1f5f9;--muted:#94a3b8;--border:#334155;--accent:#22c55e;--accent-h:#16a34a;--warn:#f59e0b;--danger:#ef4444;--info:#38bdf8;--radius:14px}
-[data-theme="light"]{--bg:#f1f5f9;--card:#ffffff;--card2:#f8fafc;--fg:#0f172a;--muted:#64748b;--border:#e2e8f0;--accent:#16a34a;--accent-h:#15803d;--warn:#d97706;--danger:#dc2626;--info:#0284c7}
+:root{
+  --bg:#0b1120;--card:#151f32;--card2:#0f172a;--hover:#1e293b;
+  --fg:#f1f5f9;--fg2:#cbd5e1;--muted:#8b9bb4;--border:#243249;
+  --accent:#22c55e;--accent-dim:rgba(34,197,94,.14);--accent-fg:#4ade80;
+  --blue:#38bdf8;--blue-dim:rgba(56,189,248,.14);
+  --warn:#f59e0b;--warn-dim:rgba(245,158,11,.15);
+  --danger:#ef4444;--danger-dim:rgba(239,68,68,.14);
+  --shadow:0 8px 28px rgba(0,0,0,.32);--r:14px;
+}
+[data-theme="light"]{
+  --bg:#f1f5f9;--card:#ffffff;--card2:#f8fafc;--hover:#f1f5f9;
+  --fg:#0f172a;--fg2:#334155;--muted:#64748b;--border:#dbe3ee;
+  --accent:#16a34a;--accent-dim:rgba(22,163,74,.11);--accent-fg:#15803d;
+  --blue:#0284c7;--blue-dim:rgba(2,132,199,.10);
+  --warn:#d97706;--warn-dim:rgba(217,119,6,.12);
+  --danger:#dc2626;--danger-dim:rgba(220,38,38,.10);
+  --shadow:0 4px 18px rgba(15,23,42,.06);
+}
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg);min-height:100vh;line-height:1.45}
-.wrap{max-width:780px;margin:0 auto;padding:16px 16px 48px}
-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:10px}
-.brand svg{width:36px;height:36px;flex-shrink:0}
-.brand h1{font-size:1.25rem;font-weight:700;letter-spacing:-.02em}
-.brand small{display:block;font-size:.75rem;color:var(--muted)}
-.pills{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.pill{font-size:.75rem;font-weight:600;padding:4px 10px;border-radius:999px;background:var(--card);border:1px solid var(--border);color:var(--muted);display:inline-flex;align-items:center;gap:6px}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
-.dot.ok{background:var(--accent)}.dot.warn{background:var(--warn)}.dot.err{background:var(--danger)}
-.icon-btn{background:var(--card);border:1px solid var(--border);color:var(--fg);border-radius:10px;padding:6px 10px;cursor:pointer;font-size:.85rem}
-.icon-btn:hover{background:var(--card2)}
-.seg{display:inline-flex;align-items:center;padding:3px;border-radius:999px;background:var(--card);border:1px solid var(--border);gap:2px}
-.seg button{display:inline-flex;align-items:center;gap:5px;border:none;background:transparent;color:var(--muted);padding:4px 10px;border-radius:999px;font-size:.78rem;font-weight:600;cursor:pointer;transition:background .15s,color .15s}
-.seg button svg{width:14px;height:14px;flex-shrink:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;background:var(--bg);color:var(--fg);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased;padding-bottom:44px}
+.shell{max-width:860px;margin:0 auto;padding:16px 14px}
+
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid var(--border)}
+.brand{display:flex;align-items:center;gap:11px;min-width:0}
+.logo{width:38px;height:38px;border-radius:11px;background:var(--accent-dim);border:1px solid rgba(34,197,94,.28);display:grid;place-items:center;flex-shrink:0}
+.brand-txt h1{font-size:1.05rem;font-weight:700;letter-spacing:-.01em;white-space:nowrap}
+.brand-meta{display:flex;align-items:center;gap:6px;font-size:.75rem;color:var(--muted);margin-top:1px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--accent);display:inline-block;box-shadow:0 0 8px var(--accent)}
+.dot.warn{background:var(--warn);box-shadow:0 0 8px var(--warn)}
+.dot.err{background:var(--danger);box-shadow:none}
+.dot.blue{background:var(--blue);box-shadow:none}
+
+.nav-wrap{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.seg{display:inline-flex;background:var(--card2);border:1px solid var(--border);border-radius:11px;padding:3px;gap:2px}
+.seg button{border:none;background:transparent;color:var(--muted);font-weight:600;font-size:.82rem;padding:6px 13px;border-radius:8px;cursor:pointer;transition:background .15s,color .15s;white-space:nowrap}
 .seg button:hover{color:var(--fg)}
-.seg button.active{background:var(--card2);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.22)}
-[data-theme="light"] .seg{background:var(--card2)}
-[data-theme="light"] .seg button.active{background:var(--card);box-shadow:0 1px 3px rgba(15,23,42,.12)}
-.perf-tbl{width:100%;border-collapse:collapse;font-size:.82rem;margin-top:12px}
-.perf-tbl th,.perf-tbl td{padding:7px 8px;text-align:left;border-bottom:1px solid var(--border)}
-.perf-tbl th{color:var(--muted);font-weight:600;font-size:.75rem;text-transform:uppercase;letter-spacing:.03em}
-.perf-tbl td.num,.perf-tbl th.num{text-align:right;font-family:ui-monospace,SFMono-Regular,monospace}
-.perf-tbl tr:last-child td{border-bottom:none}
-.cpu-bar{display:inline-block;width:54px;height:6px;background:var(--card2);border-radius:999px;overflow:hidden;vertical-align:middle;margin-right:6px}
-.cpu-bar i{display:block;height:100%;background:var(--accent);border-radius:999px}
-.sf-ok{color:var(--accent)}.sf-warn{color:var(--warn)}.sf-err{color:var(--danger)}
-nav{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:16px;border-bottom:1px solid var(--border)}
-nav button{background:none;border:none;color:var(--muted);padding:8px 14px;border-radius:10px;font-weight:600;font-size:.88rem;cursor:pointer;white-space:nowrap}
-nav button:hover{color:var(--fg);background:var(--card)}
-nav button.active{color:#fff;background:var(--accent)}
-.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:14px}
-.card h2{font-size:1rem;font-weight:700;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between}
-.tab{display:none}.tab.active{display:block}
-.hero{display:grid;grid-template-columns:140px 1fr;gap:18px;align-items:center}
-@media(max-width:520px){.hero{grid-template-columns:1fr;text-align:center}.door-svg{margin:0 auto}}
-.door-svg{width:130px;height:110px}
-.status-label{font-size:1.75rem;font-weight:800;text-transform:capitalize;letter-spacing:-.02em}
-.status-closed{color:var(--accent)}.status-open{color:var(--danger)}.status-opening,.status-closing{color:var(--warn)}.status-stopped{color:var(--info)}
-.meta{color:var(--muted);font-size:.88rem;margin:4px 0 14px}
-.controls{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-.btn{border:none;border-radius:10px;padding:11px 16px;font-weight:700;font-size:.92rem;cursor:pointer;color:#fff;background:var(--accent);transition:transform .08s,opacity .15s}
-.btn:hover{background:var(--accent-h)}.btn:active{transform:scale(.98)}.btn:disabled{opacity:.45;cursor:not-allowed}
-.btn-stop{background:var(--warn)}.btn-stop:hover{opacity:.9}
-.btn-close{background:var(--info)}.btn-close:hover{opacity:.9}
-.btn-danger{background:var(--danger)}.btn-danger:hover{opacity:.9}
-.btn-ghost{background:var(--card2);color:var(--fg);border:1px solid var(--border)}.btn-ghost:hover{opacity:.85}
-.meter-wrap{margin-top:8px}
-.meter-head{display:flex;justify-content:space-between;font-size:.85rem;margin-bottom:6px;color:var(--muted)}
-.meter-head strong{color:var(--fg)}
-.bar{position:relative;height:14px;background:var(--card2);border:1px solid var(--border);border-radius:999px;overflow:visible}
-.bar-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--danger),var(--warn),var(--accent));transition:width .35s}
-.bar-mark{position:absolute;top:-4px;bottom:-4px;width:3px;background:var(--fg);border-radius:2px;box-shadow:0 0 4px rgba(0,0,0,.5)}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:14px}
-.stat{background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
-.stat span{display:block;font-size:.75rem;color:var(--muted)}
-.stat strong{font-size:1.05rem}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
-.field{margin-bottom:12px}
-.field label{display:block;font-size:.82rem;font-weight:600;color:var(--muted);margin-bottom:5px}
-.field input[type=text],.field input[type=number],.field input[type=password],.field input[type=time],.field select{width:100%;padding:9px 11px;border-radius:9px;border:1px solid var(--border);background:var(--card2);color:var(--fg);font-size:.92rem}
-.field small{display:block;margin-top:4px;font-size:.74rem;color:var(--muted)}
-.toggle{display:flex;align-items:center;gap:10px;cursor:pointer;font-size:.9rem;font-weight:600;margin:6px 0}
-.toggle input{width:18px;height:18px;accent-color:var(--accent)}
-.checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
-.checks label{display:flex;align-items:center;gap:7px;font-size:.85rem;background:var(--card2);border:1px solid var(--border);padding:7px 10px;border-radius:8px;cursor:pointer}
-.checks input{accent-color:var(--accent)}
-.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
-.kv{display:grid;grid-template-columns:140px 1fr;gap:6px 12px;font-size:.88rem}
-.kv dt{color:var(--muted)}.kv dd{font-family:ui-monospace,SFMono-Regular,monospace;word-break:break-all}
-.alerts-list{list-style:none;display:flex;flex-direction:column;gap:6px}
-.alerts-list li{background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:8px 11px;font-size:.84rem;display:flex;justify-content:space-between;gap:8px}
-.code-box{background:var(--card2);border:1px solid var(--border);border-radius:9px;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,monospace;font-size:.78rem;color:var(--muted);overflow-x:auto}
-#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--card);color:var(--fg);border:1px solid var(--border);padding:10px 18px;border-radius:999px;font-size:.88rem;font-weight:600;box-shadow:0 8px 28px rgba(0,0,0,.35);display:none;z-index:99}
-#authModal,#setupModal{position:fixed;inset:0;background:rgba(0,0,0,.75);display:none;align-items:center;justify-content:center;z-index:100;padding:16px}
-#authModal .card,#setupModal .card{max-width:380px;width:100%;margin:0}
+.seg button.active{background:var(--card);color:var(--fg);box-shadow:0 1px 4px rgba(0,0,0,.22)}
+[data-theme="light"] .seg button.active{box-shadow:0 1px 4px rgba(15,23,42,.10)}
+
+.icon-btn{width:34px;height:34px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--fg2);display:grid;place-items:center;cursor:pointer;transition:background .15s,border-color .15s}
+.icon-btn:hover{background:var(--hover);border-color:var(--muted)}
+
+.view{display:none;animation:fade .15s ease}
+.view.active{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:18px;margin-bottom:14px;box-shadow:var(--shadow)}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+.card-head h2{font-size:.94rem;font-weight:700;letter-spacing:-.01em}
+.card-head p{font-size:.78rem;color:var(--muted);margin-top:2px}
+.pill{font-size:.72rem;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--accent-dim);color:var(--accent-fg);white-space:nowrap}
+.pill.blue{background:var(--blue-dim);color:var(--blue)}
+.pill.warn{background:var(--warn-dim);color:var(--warn)}
+.pill.danger{background:var(--danger-dim);color:var(--danger)}
+.pill.muted{background:var(--card2);color:var(--muted);border:1px solid var(--border)}
+
+.hero{display:grid;grid-template-columns:148px 1fr;gap:20px;align-items:center}
+@media(max-width:560px){.hero{grid-template-columns:1fr;text-align:center}}
+.door-stage{width:148px;height:126px;margin:0 auto;border-radius:12px;background:var(--card2);border:1px solid var(--border);display:grid;place-items:center;padding:10px}
+.door-panel{transition:opacity .3s ease,fill .3s ease}
+.status-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+@media(max-width:560px){.status-row{justify-content:center}}
+.status-big{font-size:1.75rem;font-weight:800;letter-spacing:-.02em;text-transform:uppercase}
+.st-closed{color:var(--accent-fg)}.st-open{color:var(--danger)}.st-moving,.st-stopped{color:var(--warn)}
+.status-sub{color:var(--muted);font-size:.84rem;margin:4px 0 14px}
+
+.btn-row{display:flex;gap:9px;flex-wrap:wrap}
+@media(max-width:560px){.btn-row{justify-content:center}}
+.btn{border:none;border-radius:10px;padding:10px 18px;font-weight:700;font-size:.86rem;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;transition:transform .08s,opacity .15s,background .15s}
+.btn:active{transform:scale(.98)}.btn:disabled{opacity:.55;cursor:default}
+.btn-primary{background:var(--accent);color:#fff}.btn-primary:hover{filter:brightness(1.06)}
+.btn-danger{background:var(--danger);color:#fff}
+.btn-warn{background:var(--warn);color:#111827}
+.btn-ghost{background:var(--card2);color:var(--fg);border:1px solid var(--border)}.btn-ghost:hover{background:var(--hover)}
+.btn-danger-ghost{background:var(--danger-dim);color:var(--danger);border:1px solid rgba(239,68,68,.3)}
+.btn-sm{padding:6px 12px;font-size:.78rem;border-radius:8px}
+
+.kpi-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:14px}
+.kpi-grid.four{grid-template-columns:repeat(4,1fr)}
+@media(max-width:680px){.kpi-grid,.kpi-grid.four{grid-template-columns:repeat(2,1fr)}}
+.kpi{background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:14px;box-shadow:var(--shadow)}
+.kpi-lbl{font-size:.73rem;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em;display:flex;justify-content:space-between;align-items:center;gap:6px}
+.kpi-val{font-size:1.35rem;font-weight:800;margin:5px 0 6px;font-variant-numeric:tabular-nums}
+.kpi-sub{font-size:.75rem;color:var(--muted)}
+
+.bar{position:relative;height:7px;border-radius:999px;background:var(--card2);overflow:visible;margin:6px 0}
+.bar-fill{height:100%;border-radius:999px;background:var(--accent);transition:width .25s}
+.bar-fill.blue{background:var(--blue)}.bar-fill.warn{background:var(--warn)}
+.bar-tick{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--fg);border-radius:2px;opacity:.75}
+
+.feed{list-style:none}
+.feed li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--border);font-size:.84rem}
+.feed li:last-child{border-bottom:none;padding-bottom:0}
+.feed-l{display:flex;align-items:center;gap:9px}
+.feed-t{color:var(--muted);font-size:.76rem;font-variant-numeric:tabular-nums}
+
+.subnav{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:14px}
+.subnav button{border:1px solid var(--border);background:var(--card);color:var(--muted);font-weight:600;font-size:.82rem;padding:8px 14px;border-radius:10px;cursor:pointer;white-space:nowrap;transition:all .15s}
+.subnav button:hover{color:var(--fg);border-color:var(--muted)}
+.subnav button.active{background:var(--accent-dim);color:var(--accent-fg);border-color:rgba(34,197,94,.42)}
+.subpane{display:none}.subpane.active{display:block;animation:fade .15s ease}
+
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:560px){.grid2{grid-template-columns:1fr}}
+.field{margin-bottom:12px}.field:last-child{margin-bottom:0}
+.field label{display:block;font-size:.79rem;font-weight:600;color:var(--fg2);margin-bottom:5px}
+.field input[type="text"],.field input[type="password"],.field input[type="number"],.field input[type="time"],.field select{width:100%;padding:9px 11px;border-radius:9px;border:1px solid var(--border);background:var(--card2);color:var(--fg);font-size:.88rem;outline:none;transition:border-color .15s}
+.field input:focus,.field select:focus{border-color:var(--accent)}
+.field small{display:block;font-size:.74rem;color:var(--muted);margin-top:4px}
+
+.switch-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 13px;border-radius:11px;background:var(--card2);border:1px solid var(--border);margin-bottom:10px}
+.switch-row:last-child{margin-bottom:0}
+.sw-txt strong{display:block;font-size:.86rem;font-weight:600}
+.sw-txt span{display:block;font-size:.75rem;color:var(--muted);margin-top:1px}
+.sw{position:relative;width:42px;height:24px;flex-shrink:0}
+.sw input{opacity:0;width:0;height:0}
+.sw-slider{position:absolute;inset:0;background:var(--border);border-radius:999px;cursor:pointer;transition:.2s}
+.sw-slider:before{content:"";position:absolute;width:18px;height:18px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.sw input:checked + .sw-slider{background:var(--accent)}
+.sw input:checked + .sw-slider:before{transform:translateX(18px)}
+
+.cert-box{margin-top:12px;padding:12px;border-radius:10px;background:var(--card2);border:1px solid var(--border)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.76rem;color:var(--fg2);word-break:break-all}
+
+.chips{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:12px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:9px;border:1px solid var(--border);background:var(--card2);font-size:.8rem;cursor:pointer}
+.chip input{accent-color:var(--accent)}
+
+.tbl-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.81rem}
+th{text-align:left;color:var(--muted);font-weight:600;padding:7px 8px;border-bottom:1px solid var(--border);font-size:.74rem;text-transform:uppercase}
+td{padding:7px 8px;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:none}.num{text-align:right}
+.kv-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px 18px}
+@media(max-width:560px){.kv-grid{grid-template-columns:1fr}}
+.kv-item{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);font-size:.82rem}
+.kv-item span{color:var(--muted)}.kv-item strong{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+
+.file-box{padding:10px;border:1.5px dashed var(--border);border-radius:10px;background:var(--card2);color:var(--fg);width:100%;font-size:.84rem}
+.modal{position:fixed;inset:0;background:rgba(2,6,23,.78);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;padding:16px;z-index:100}
+.modal .card{width:100%;max-width:390px;margin:0}
+.toast{position:fixed;bottom:18px;right:18px;background:var(--card);color:var(--fg);border:1px solid var(--accent);border-radius:10px;padding:10px 15px;font-size:.83rem;box-shadow:var(--shadow);display:none;z-index:120;max-width:90vw}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
+<div class="shell">
+  <header class="topbar">
     <div class="brand">
-      <svg viewBox="0 0 64 64" fill="none"><rect width="64" height="64" rx="14" fill="#16a34a"/><path d="M12 26L32 13L52 26V50H46V31H18V50H12V26Z" fill="#fff"/><rect x="21" y="34" width="22" height="4" rx="1.5" fill="#bbf7d0"/><rect x="21" y="40" width="22" height="4" rx="1.5" fill="#bbf7d0"/><rect x="21" y="46" width="22" height="4" rx="1.5" fill="#bbf7d0"/></svg>
-      <div><h1 id="hdrName">Garadget</h1><small id="hdrSub">Local Controller</small></div>
-    </div>
-    <div class="pills">
-      <span class="pill"><span class="dot" id="dotWifi"></span><span id="pillWifi">Wi-Fi</span></span>
-      <span class="pill"><span class="dot" id="dotMqtt"></span><span id="pillMqtt">MQTT</span></span>
-      <div class="seg" role="group" aria-label="Theme">
-        <button type="button" id="thDark" onclick="setTheme('dark')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>Dark</button>
-        <button type="button" id="thLight" onclick="setTheme('light')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>Light</button>
+      <div class="logo">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-fg)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 10.5 12 4l9 6.5V20a1 1 0 0 1-1 1h-3v-7H7v7H4a1 1 0 0 1-1-1z"/>
+          <path d="M7 17h10"/>
+        </svg>
       </div>
+      <div class="brand-txt">
+        <h1 id="devTitle">Garadget</h1>
+        <div class="brand-meta">
+          <span class="dot" id="hdrDot"></span>
+          <span id="hdrMeta">Connecting...</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="nav-wrap">
+      <nav class="seg" id="mainNav">
+        <button class="active" data-v="dash" onclick="setView('dash',this)">Dashboard</button>
+        <button data-v="settings" onclick="setView('settings',this)">Settings</button>
+        <button data-v="system" onclick="setView('system',this)">System</button>
+      </nav>
+      <button class="icon-btn" id="themeBtn" title="Toggle Dark/Light Theme" onclick="toggleTheme()" aria-label="Toggle theme">
+        <svg id="themeIco" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></svg>
+      </button>
     </div>
   </header>
 
-  <nav id="tabs">
-    <button class="active" data-tab="dash">Dashboard</button>
-    <button data-tab="door">Door &amp; Sensor</button>
-    <button data-tab="mqtt">MQTT &amp; HA</button>
-    <button data-tab="alerts">Alerts &amp; Time</button>
-    <button data-tab="sys">System</button>
-  </nav>
-
-  <!-- DASHBOARD -->
-  <section class="tab active" id="tab-dash">
+  <!-- ==================== 1. DASHBOARD ==================== -->
+  <section class="view active" id="v-dash">
     <div class="card">
       <div class="hero">
-        <svg class="door-svg" viewBox="0 0 130 110">
-          <path d="M10 40 L65 10 L120 40 V102 H108 V46 H22 V102 H10 Z" fill="var(--border)"/>
-          <rect x="24" y="48" width="82" height="52" fill="var(--card2)" rx="3"/>
-          <g id="doorPanels" fill="var(--accent)">
-            <rect x="26" y="50" width="78" height="10" rx="2"/>
-            <rect x="26" y="63" width="78" height="10" rx="2"/>
-            <rect x="26" y="76" width="78" height="10" rx="2"/>
-            <rect x="26" y="89" width="78" height="10" rx="2"/>
-          </g>
-        </svg>
+        <div class="door-stage">
+          <svg width="118" height="100" viewBox="0 0 120 100">
+            <path d="M8 22 L60 5 L112 22 L112 95 L98 95 L98 32 L22 32 L22 95 L8 95 Z" fill="var(--border)"/>
+            <g id="doorSlats">
+              <rect class="door-panel" x="26" y="36" width="68" height="12" rx="2.5" fill="var(--accent)"/>
+              <rect class="door-panel" x="26" y="51" width="68" height="12" rx="2.5" fill="var(--accent)"/>
+              <rect class="door-panel" x="26" y="66" width="68" height="12" rx="2.5" fill="var(--accent)"/>
+              <rect class="door-panel" x="26" y="81" width="68" height="12" rx="2.5" fill="var(--accent)"/>
+            </g>
+          </svg>
+        </div>
         <div>
-          <div class="status-label" id="doorStatus">--</div>
-          <div class="meta">In state for <strong id="doorTime">--</strong> &middot; Local time: <span id="localTime">--</span></div>
-          <div class="controls">
-            <button class="btn" onclick="sendCmd('open')">Open</button>
-            <button class="btn btn-stop" onclick="sendCmd('stop')">Stop</button>
-            <button class="btn btn-close" onclick="sendCmd('close')">Close</button>
+          <div class="status-row">
+            <span id="doorStatus" class="status-big st-closed">--</span>
+            <span id="doorBadge" class="pill muted">Loading</span>
+          </div>
+          <div id="doorSub" class="status-sub">Waiting for status...</div>
+          <div class="btn-row">
+            <button class="btn btn-primary" onclick="sendCmd('open')">Open</button>
+            <button class="btn btn-warn" onclick="sendCmd('stop')">Stop</button>
+            <button class="btn btn-danger" onclick="sendCmd('close')">Close</button>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="card">
-      <h2>Sensor &amp; Diagnostics <button class="icon-btn" onclick="sysAction('scan')">Scan Now</button></h2>
-      <div class="meter-wrap">
-        <div class="meter-head"><span>Reflection: <strong id="reflVal">0%</strong></span><span>Threshold: <strong id="threshVal">15%</strong></span></div>
-        <div class="bar"><div class="bar-fill" id="reflBar" style="width:0%"></div><div class="bar-mark" id="threshMark" style="left:15%"></div></div>
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-lbl">
+          <span>Reflection</span>
+          <button class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:.7rem" onclick="sysAction('scan')">Scan</button>
+        </div>
+        <div class="kpi-val" id="kpiSensor">--%</div>
+        <div class="bar">
+          <div class="bar-fill" id="kpiReflBar" style="width:0%"></div>
+          <div class="bar-tick" id="kpiThreshTick" style="left:25%"></div>
+        </div>
+        <div class="kpi-sub" id="kpiSensorSub">Threshold --% · --</div>
       </div>
-      <div class="stats">
-        <div class="stat"><span>Brightness</span><strong id="brightVal">--%</strong></div>
-        <div class="stat"><span>Raw ADC</span><strong id="rawVal">--</strong></div>
-        <div class="stat"><span>Wi-Fi Signal</span><strong id="rssiVal">-- dBm</strong></div>
-        <div class="stat"><span>Mode</span><strong id="modeVal">Laser</strong></div>
+
+      <div class="kpi">
+        <div class="kpi-lbl"><span>Ambient Light</span></div>
+        <div class="kpi-val" id="kpiBright">--%</div>
+        <div class="bar"><div class="bar-fill blue" id="kpiBrightBar" style="width:0%"></div></div>
+        <div class="kpi-sub" id="kpiRawSub">Raw ADC -- / 4095</div>
+      </div>
+
+      <div class="kpi">
+        <div class="kpi-lbl"><span>Connectivity</span></div>
+        <div class="kpi-val" id="kpiConn" style="font-size:1.05rem;padding-top:4px">--</div>
+        <div class="kpi-sub" id="kpiConnSub" style="margin-top:8px">Wi-Fi -- · MQTT --</div>
       </div>
     </div>
 
     <div class="card">
-      <h2>Recent Alerts</h2>
-      <ul class="alerts-list" id="alertsList"><li><span style="color:var(--muted)">No alerts recorded since boot</span></li></ul>
-    </div>
-  </section>
-
-  <!-- DOOR & SENSOR -->
-  <section class="tab" id="tab-door">
-    <div class="card">
-      <h2>Door &amp; Sensor Configuration</h2>
-      <div class="grid">
-        <div class="field"><label>Device Name</label><input type="text" id="cfg-nme" maxlength="30"><small>Used in UI, alerts &amp; MQTT topic ID</small></div>
-        <div class="field"><label>Sensor Mode</label>
-          <select id="cfg-smode"><option value="0">Laser Optical (Default)</option><option value="1">Dry Contact Switch (NO on D0)</option><option value="2">Dry Contact Switch (NC on D0)</option></select>
-        </div>
-        <div class="field"><label>Reflection Threshold (%)</label><input type="number" id="cfg-srt" min="1" max="80"><small>Above threshold = closed (1-80%)</small></div>
-        <div class="field"><label>Scan Interval (ms)</label><input type="number" id="cfg-rdt" min="200" max="60000" step="100"><small>200 - 60000 ms (default 1000)</small></div>
-        <div class="field"><label>Laser Samples Averaged</label><input type="number" id="cfg-srr" min="1" max="20"><small>1 - 20 reads per scan (default 3)</small></div>
-        <div class="field"><label>Door Motion Time (ms)</label><input type="number" id="cfg-mtt" min="1000" max="120000" step="500"><small>Full open/close duration (default 10000)</small></div>
-        <div class="field"><label>Relay Pulse Time (ms)</label><input type="number" id="cfg-rlt" min="10" max="2000" step="50"><small>Button press hold duration (default 300)</small></div>
-        <div class="field"><label>Multi-Click Pause (ms)</label><input type="number" id="cfg-rlp" min="10" max="5000" step="50"><small>Delay between 2 clicks (default 1000)</small></div>
+      <div class="card-head">
+        <div><h2>Recent Activity</h2><p>Latest door state transitions and system events</p></div>
+        <span class="pill muted" id="alertCount">0 events</span>
       </div>
-      <div class="actions"><button class="btn" onclick="saveDoorCfg()">Save Door Settings</button></div>
-    </div>
-  </section>
-
-  <!-- MQTT & HOME ASSISTANT -->
-  <section class="tab" id="tab-mqtt">
-    <div class="card">
-      <h2>MQTT Broker &amp; Home Assistant</h2>
-      <label class="toggle"><input type="checkbox" id="cfg-mqtt"> Enable MQTT Client</label>
-      <label class="toggle"><input type="checkbox" id="cfg-ha"> Enable Home Assistant Auto-Discovery</label>
-      <label class="toggle"><input type="checkbox" id="cfg-mqts" onchange="onMqtsToggle()"> Enable TLS / MQTTS (ChaCha20-Poly1305 &middot; Port 8883)</label>
-      <div id="mqttTlsBox" style="display:none;margin:8px 0 12px;padding:12px;border-radius:10px;background:var(--card2);border:1px solid var(--border)">
-        <label class="toggle" style="margin-top:0"><input type="checkbox" id="cfg-mqinsec"> Allow self-signed broker cert (skip CA verification)</label>
-        <div class="field" style="margin:10px 0 0">
-          <label>Broker CA Certificate (<code>/ca.pem</code>): <strong id="caStatus">Not uploaded</strong></label>
-          <input type="file" id="caFile" accept=".pem,.crt,.cer" style="padding:8px;border:1px dashed var(--border);border-radius:9px;background:var(--card);color:var(--fg);width:100%">
-          <small>Upload your broker's root/CA PEM certificate (&le;6 KB) for strict TLS verification.</small>
-        </div>
-        <div class="actions" style="margin-top:8px">
-          <button class="btn btn-ghost" onclick="uploadCaCert()">Upload CA Cert</button>
-          <button class="btn btn-ghost" onclick="clearCaCert()">Clear CA Cert</button>
-        </div>
-      </div>
-      <div class="grid" style="margin-top:12px">
-        <div class="field"><label>Broker Host or IP</label><input type="text" id="cfg-mqhost" placeholder="192.168.1.10 or mqtt.lan"></div>
-        <div class="field"><label>Broker Port</label><input type="number" id="cfg-mqpt" min="1" max="65535" value="1883"></div>
-        <div class="field"><label>Username (optional)</label><input type="text" id="cfg-mqus"></div>
-        <div class="field"><label>Password (optional)</label><input type="password" id="cfg-mqpw" placeholder="Leave blank to keep existing"><label class="toggle" id="mqpwClrWrap" style="display:none;font-size:.8rem;margin-top:6px"><input type="checkbox" id="cfg-mqpw-clr"> Clear saved MQTT password</label></div>
-        <div class="field"><label>Keepalive (seconds)</label><input type="number" id="cfg-mqto" min="5" max="300" value="15"></div>
-        <div class="field"><label>HA Discovery Prefix</label><input type="text" id="cfg-hapfx" value="homeassistant"></div>
-      </div>
-      <div class="code-box" id="mqttTopics">Topics: garadget/Garage/{status,command,config,set-config,set-threshold,set-stealth,set-led-brightness,alert,LWT}</div>
-      <div class="actions">
-        <button class="btn" onclick="saveMqttCfg()">Save MQTT Settings</button>
-        <button class="btn btn-ghost" onclick="sysAction('ha-rediscover')">Republish HA Discovery</button>
-      </div>
+      <ul class="feed" id="alertFeed">
+        <li><span class="feed-l"><span class="dot blue"></span><span>No alerts recorded yet</span></span><span class="feed-t">--</span></li>
+      </ul>
     </div>
   </section>
 
-  <!-- ALERTS & TIME -->
-  <section class="tab" id="tab-alerts">
-    <div class="card">
-      <h2>Alerts &amp; Local Time (SNTP)</h2>
-      <div class="field"><label>Status Change Alerts (published to MQTT /alert)</label>
-        <div class="checks" id="aevChecks">
-          <label><input type="checkbox" data-bit="0"> Closed</label>
-          <label><input type="checkbox" data-bit="1"> Open</label>
-          <label><input type="checkbox" data-bit="2"> Closing</label>
-          <label><input type="checkbox" data-bit="3"> Opening</label>
-          <label><input type="checkbox" data-bit="4"> Stopped</label>
-          <label><input type="checkbox" data-bit="5"> Boot / Init</label>
-          <label><input type="checkbox" data-bit="8"> Config Update</label>
+  <!-- ==================== 2. SETTINGS ==================== -->
+  <section class="view" id="v-settings">
+    <div class="subnav" id="settingsNav">
+      <button class="active" data-s="s-net" onclick="setSub('s-net',this)">Network &amp; HTTPS</button>
+      <button data-s="s-mqtt" onclick="setSub('s-mqtt',this)">MQTT &amp; Home Assistant</button>
+      <button data-s="s-door" onclick="setSub('s-door',this)">Door, Sensor &amp; LED</button>
+      <button data-s="s-time" onclick="setSub('s-time',this)">Alerts &amp; Time</button>
+    </div>
+
+    <!-- Settings: Network & HTTPS -->
+    <div class="subpane active" id="s-net">
+      <div class="card" id="httpsCard">
+        <div class="card-head">
+          <div>
+            <h2>HTTPS &amp; TLS Certificate</h2>
+            <p>Opt-in local TLS 1.3 web server (saves RAM when disabled)</p>
+          </div>
+          <span class="pill muted" id="httpsPill">Disabled</span>
+        </div>
+
+        <div class="switch-row">
+          <div class="sw-txt">
+            <strong>Enable HTTPS Server (Port 443)</strong>
+            <span>Serves the dashboard over TLS 1.3 (ChaCha20-Poly1305) using a local ECDSA P-256 certificate</span>
+          </div>
+          <label class="sw"><input type="checkbox" id="cfg-htps" onchange="syncHttpsUi()"><span class="sw-slider"></span></label>
+        </div>
+
+        <div id="httpsBody" style="display:none;margin-top:10px">
+          <div class="switch-row">
+            <div class="sw-txt">
+              <strong>Redirect HTTP &rarr; HTTPS</strong>
+              <span>Automatically redirect port 80 requests to https:// (301 Permanent)</span>
+            </div>
+            <label class="sw"><input type="checkbox" id="cfg-htpo"><span class="sw-slider"></span></label>
+          </div>
+
+          <div class="cert-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+              <strong style="font-size:.82rem">Local Device Certificate (ECDSA P-256)</strong>
+              <span class="pill blue" id="certStat">Loading...</span>
+            </div>
+            <div class="mono" id="certInfo">Enable and save to load or generate a 10-year self-signed certificate (~1s).</div>
+            <div class="btn-row" style="margin-top:10px">
+              <button class="btn btn-ghost btn-sm" id="genCertBtn" onclick="regenHttpsCert()">Generate / Regenerate Certificate</button>
+              <a class="btn btn-ghost btn-sm" id="openHttpsLink" href="#" style="text-decoration:none;display:none">Open HTTPS</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="btn-row" style="margin-top:14px">
+          <button class="btn btn-primary" id="saveHttpsBtn" onclick="saveHttpsCfg()">Save HTTPS Settings</button>
         </div>
       </div>
-      <div class="grid" style="margin-top:12px">
-        <div class="field"><label>Open Timeout Alert (seconds)</label><input type="number" id="cfg-aot" min="0" max="43200"><small>0 = disabled (e.g. 1200 = 20 min)</small></div>
-        <div class="field"><label>Night Alert Start</label><input type="time" id="cfg-ans"><small>Equal start &amp; end disables</small></div>
-        <div class="field"><label>Night Alert End</label><input type="time" id="cfg-ane"></div>
-        <div class="field"><label>Timezone Preset</label>
-          <select id="tzPreset" onchange="if(this.value)document.getElementById('cfg-tzo').value=this.value">
-            <option value="">-- Choose Preset --</option>
-            <option value="0">UTC (0)</option>
-            <option value="10112-5.00,20032-4.00">US Eastern (EST/EDT)</option>
-            <option value="10112-6.00,20032-5.00">US Central (CST/CDT)</option>
-            <option value="10112-7.00,20032-6.00">US Mountain (MST/MDT)</option>
-            <option value="10112-8.00,20032-7.00">US Pacific (PST/PDT)</option>
-            <option value="00102+0.00,00031+1.00">UK (GMT/BST)</option>
-            <option value="00103+1.00,00032+2.00">Central Europe (CET/CEST)</option>
-            <option value="10043+10.00,10102+11.00">Australia Sydney/Melb (AEST/AEDT)</option>
-            <option value="10">Australia Brisbane (+10)</option>
-            <option value="8">Australia Perth (+8)</option>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h2>IP &amp; DNS Configuration</h2><p>DHCP automatic addressing or static LAN IP</p></div>
+        </div>
+        <div class="field">
+          <label>Addressing Mode</label>
+          <select id="cfg-ipm" onchange="toggleStaticIp()">
+            <option value="0">DHCP (Automatic)</option>
+            <option value="1">Static IP</option>
           </select>
         </div>
-        <div class="field"><label>Timezone / DST Rule (`tzo`)</label><input type="text" id="cfg-tzo"><small>Offset (e.g. -7) or DST rule</small></div>
-        <div class="field"><label>NTP Server</label><input type="text" id="cfg-ntp" placeholder="pool.ntp.org"></div>
+        <div id="staticIpBox" class="grid2" style="display:none;margin-top:10px">
+          <div class="field"><label>Static IP Address</label><input type="text" id="cfg-sip" placeholder="192.168.1.50"></div>
+          <div class="field"><label>Subnet Mask</label><input type="text" id="cfg-smask" placeholder="255.255.255.0"></div>
+          <div class="field"><label>Gateway</label><input type="text" id="cfg-sgw" placeholder="192.168.1.1"></div>
+          <div class="field"><label>DNS Server (optional)</label><input type="text" id="cfg-sdns" placeholder="1.1.1.1 or Gateway"></div>
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn-primary" onclick="saveIpCfg()">Save Network Settings</button>
+        </div>
       </div>
-      <div class="actions">
-        <button class="btn" onclick="saveAlertCfg()">Save Alert &amp; Time Settings</button>
-        <button class="btn btn-ghost" onclick="sysAction('sync-time')">Sync NTP Time Now</button>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h2>Web Admin Password</h2><p>Protects dashboard, API &amp; wireless OTA updates (8&ndash;31 printable ASCII)</p></div>
+        </div>
+        <div class="grid2">
+          <div class="field"><label>New Admin Password</label><input type="password" id="cfg-apass" maxlength="31" placeholder="8-31 ASCII characters"></div>
+          <div class="field"><label>Confirm Password</label><input type="password" id="cfg-apass2" maxlength="31" placeholder="Re-enter password"></div>
+        </div>
+        <div class="field"><small>Forgot password? Hold the physical M button for 3s (blinking blue) to enter Wi-Fi Setup Mode (192.168.0.1) and reset it.</small></div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn-primary" onclick="saveAdminPass()">Update Password</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h2>Config Backup &amp; Restore</h2><p>Export omits passwords; importing preserves existing passwords unless present</p></div>
+        </div>
+        <div class="field">
+          <input type="file" id="cfgImportFile" accept=".json,application/json" class="file-box">
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-ghost" onclick="exportCfg()">Export Config (.json)</button>
+          <button class="btn btn-primary" onclick="importCfg()">Import Config</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings: MQTT & Home Assistant -->
+    <div class="subpane" id="s-mqtt">
+      <div class="card">
+        <div class="card-head">
+          <div><h2>MQTT Broker &amp; Home Assistant</h2><p>Local-only MQTT with automatic HA cover, sensor &amp; LED discovery</p></div>
+          <span class="pill muted" id="mqttPill">--</span>
+        </div>
+
+        <div class="switch-row">
+          <div class="sw-txt"><strong>Enable MQTT Client</strong><span>Publish door state, reflection &amp; accept open/close commands</span></div>
+          <label class="sw"><input type="checkbox" id="cfg-mqtt"><span class="sw-slider"></span></label>
+        </div>
+        <div class="switch-row">
+          <div class="sw-txt"><strong>Home Assistant Auto-Discovery</strong><span>Registers cover, sensors, stealth switch &amp; LED brightness</span></div>
+          <label class="sw"><input type="checkbox" id="cfg-ha"><span class="sw-slider"></span></label>
+        </div>
+
+        <div class="grid2" style="margin-top:12px">
+          <div class="field"><label>Broker Host / IP</label><input type="text" id="cfg-mqhost" placeholder="192.168.1.10"></div>
+          <div class="field"><label>Port</label><input type="number" id="cfg-mqpt" min="1" max="65535"></div>
+          <div class="field"><label>Username</label><input type="text" id="cfg-mqus" placeholder="optional"></div>
+          <div class="field"><label>Password</label><input type="password" id="cfg-mqpw" placeholder="leave blank to keep existing"><small id="mqpwHint"></small></div>
+          <div class="field"><label>Keepalive (sec)</label><input type="number" id="cfg-mqto" min="5" max="300"></div>
+          <div class="field"><label>HA Discovery Prefix</label><input type="text" id="cfg-hapfx" placeholder="homeassistant"></div>
+        </div>
+
+        <div id="mqttTlsBox" style="margin-top:12px">
+          <div class="switch-row">
+            <div class="sw-txt"><strong>Use TLS (MQTTS)</strong><span>Encrypt broker connection with TLS 1.3 / 1.2 (typically port 8883)</span></div>
+            <label class="sw"><input type="checkbox" id="cfg-mqts" onchange="onMqtsToggle()"><span class="sw-slider"></span></label>
+          </div>
+          <div class="switch-row">
+            <div class="sw-txt"><strong>Skip Broker Certificate Verification</strong><span>Allow self-signed LAN broker certs without uploading a CA</span></div>
+            <label class="sw"><input type="checkbox" id="cfg-mqinsec"><span class="sw-slider"></span></label>
+          </div>
+          <div class="cert-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <strong style="font-size:.82rem">Broker Root CA Certificate (/ca.pem)</strong>
+              <span class="pill muted" id="caStat">None</span>
+            </div>
+            <input type="file" id="caFile" accept=".pem,.crt,.cer" class="file-box">
+            <div class="btn-row" style="margin-top:10px">
+              <button class="btn btn-ghost btn-sm" onclick="uploadCaCert()">Upload CA (.pem)</button>
+              <button class="btn btn-ghost btn-sm" onclick="clearCaCert()">Clear CA</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="btn-row" style="margin-top:14px">
+          <button class="btn btn-primary" onclick="saveMqttCfg()">Save MQTT Settings</button>
+          <button class="btn btn-ghost" onclick="sysAction('ha-rediscover')">Republish HA Discovery</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings: Door, Sensor & LED -->
+    <div class="subpane" id="s-door">
+      <div class="card">
+        <div class="card-head">
+          <div><h2>Door &amp; Sensor Calibration</h2><p>Optical laser reflection or wired dry-contact reed switch</p></div>
+        </div>
+        <div class="grid2">
+          <div class="field"><label>Door Name</label><input type="text" id="cfg-nme" maxlength="31"></div>
+          <div class="field"><label>Sensor Mode</label><select id="cfg-smode"><option value="0">Laser Reflection (Default)</option><option value="1">Wired Switch (Normally Open)</option><option value="2">Wired Switch (Normally Closed)</option></select></div>
+          <div class="field"><label>Reflection Threshold (%)</label><input type="number" id="cfg-srt" min="1" max="80"><small>Above threshold = closed (live: <span id="calLive">--%</span>)</small></div>
+          <div class="field"><label>Scan Interval (ms)</label><input type="number" id="cfg-rdt" min="200" max="60000"></div>
+          <div class="field"><label>Sensor Samples</label><input type="number" id="cfg-srr" min="1" max="20"></div>
+          <div class="field"><label>Door Motion Time (ms)</label><input type="number" id="cfg-mtt" min="1000" max="120000"></div>
+          <div class="field"><label>Relay On Time (ms)</label><input type="number" id="cfg-rlt" min="10" max="2000"></div>
+          <div class="field"><label>Relay Pause (ms)</label><input type="number" id="cfg-rlp" min="10" max="5000"></div>
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn-primary" onclick="saveDoorCfg()">Save Door Settings</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h2>Status LED &amp; Stealth Mode</h2><p>Hardware PWM dimming (also controllable from Home Assistant)</p></div>
+        </div>
+        <div class="switch-row">
+          <div class="sw-txt"><strong>Stealth Mode</strong><span>Keep the RGB status LED completely off during normal operation</span></div>
+          <label class="sw"><input type="checkbox" id="cfg-leds"><span class="sw-slider"></span></label>
+        </div>
+        <div class="field" style="margin-top:12px">
+          <label>Normal LED Brightness: <strong id="ledbLbl">100%</strong></label>
+          <input type="range" id="cfg-ledb" min="0" max="100" step="5" value="100" oninput="$('ledbLbl').textContent=this.value+'%'" style="width:100%;accent-color:var(--accent)">
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn-primary" onclick="saveLedCfg()">Save LED Settings</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings: Alerts & Time -->
+    <div class="subpane" id="s-time">
+      <div class="card">
+        <div class="card-head">
+          <div><h2>Alert Events &amp; Schedules</h2><p>Published to MQTT alert topic &amp; dashboard activity log</p></div>
+        </div>
+        <div class="chips" id="aevBits"></div>
+        <div class="grid2">
+          <div class="field"><label>Open Timeout Alert (sec)</label><input type="number" id="cfg-aot" min="0" max="43200"><small>0 disables timeout alert</small></div>
+          <div class="field"><label>Timezone / DST Rule (tzo)</label><input type="text" id="cfg-tzo" placeholder="+10:00 or -7"><small>Offset (e.g. -7, +11:00) or DST rule</small></div>
+          <div class="field"><label>Night Alert Start</label><input type="time" id="cfg-ans"></div>
+          <div class="field"><label>Night Alert End</label><input type="time" id="cfg-ane"></div>
+          <div class="field"><label>NTP Server</label><input type="text" id="cfg-ntp" placeholder="pool.ntp.org"></div>
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn-primary" onclick="saveAlertCfg()">Save Alert &amp; Time</button>
+          <button class="btn btn-ghost" onclick="sysAction('sync-time')">Sync NTP Now</button>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- SYSTEM -->
-  <section class="tab" id="tab-sys">
-    <div class="card">
-      <h2>Device &amp; Network Info</h2>
-      <dl class="kv" id="sysInfo"></dl>
-    </div>
-    <div class="card" id="perfCard" style="display:none">
-      <h2>OS Performance &amp; Diagnostics <button class="icon-btn" onclick="pollPerf()">Refresh</button></h2>
-      <div class="stats" style="margin-top:0">
-        <div class="stat"><span>CPU Load</span><strong id="perfCpu">--%</strong><span id="perfIdle" style="margin-top:2px">--% idle</span></div>
-        <div class="stat"><span>Heap Free</span><strong id="perfHeap">--</strong><span id="perfHeapMin" style="margin-top:2px">min --</span></div>
-        <div class="stat"><span>LittleFS Flash</span><strong id="perfFs">--</strong><span style="margin-top:2px">256 KB partition</span></div>
-        <div class="stat"><span>Wi-Fi Frames</span><strong id="perfEth">--</strong><span id="perfRssi" style="margin-top:2px">-- dBm</span></div>
+  <!-- ==================== 3. SYSTEM (DIAGNOSTICS & OTA) ==================== -->
+  <section class="view" id="v-system">
+    <div class="kpi-grid four" id="perfKpis">
+      <div class="kpi">
+        <div class="kpi-lbl"><span>CPU Load</span></div>
+        <div class="kpi-val" id="perfCpu">--%</div>
+        <div class="bar"><div class="bar-fill" id="perfCpuBar" style="width:0%"></div></div>
+        <div class="kpi-sub" id="perfIdle">--% idle</div>
       </div>
-      <div class="code-box" id="perfMqtt" style="margin-top:10px">MQTT Transport: --</div>
-      <div style="overflow-x:auto">
-        <table class="perf-tbl">
-          <thead><tr><th>Task</th><th class="num">Prio</th><th class="num">CPU</th><th class="num">Stack Free</th></tr></thead>
-          <tbody id="perfTasks"></tbody>
+      <div class="kpi">
+        <div class="kpi-lbl"><span>FreeRTOS Heap</span></div>
+        <div class="kpi-val" id="perfHeap">--</div>
+        <div class="bar"><div class="bar-fill blue" id="perfHeapBar" style="width:0%"></div></div>
+        <div class="kpi-sub" id="perfHeapMin">min --</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl"><span>LittleFS Flash</span></div>
+        <div class="kpi-val" id="perfFs">--</div>
+        <div class="bar"><div class="bar-fill" id="perfFsBar" style="width:0%"></div></div>
+        <div class="kpi-sub">256 KB SPI2 NOR</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl"><span>Wi-Fi Radio</span></div>
+        <div class="kpi-val" id="perfRssi">-- dBm</div>
+        <div class="bar"><div class="bar-fill" id="perfRssiBar" style="width:0%"></div></div>
+        <div class="kpi-sub" id="perfEth">TX -- · RX --</div>
+      </div>
+    </div>
+
+    <div class="card" id="perfCard">
+      <div class="card-head">
+        <div><h2>FreeRTOS Task Diagnostics</h2><p id="perfMqtt">MQTT Transport: --</p></div>
+        <button class="btn btn-ghost btn-sm" onclick="pollPerf()">Refresh</button>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Task</th><th class="num">Prio</th><th class="num">CPU %</th><th class="num">Stack Free</th></tr></thead>
+          <tbody id="perfTasks"><tr><td colspan="4" style="color:var(--muted)">Loading telemetry...</td></tr></tbody>
         </table>
       </div>
     </div>
+
     <div class="card">
-      <h2>IP &amp; DNS Configuration</h2>
+      <div class="card-head">
+        <div><h2>Device &amp; Network Info</h2><p>Hardware, firmware slot &amp; interface details</p></div>
+        <span class="pill" id="otaPill">Stage-2 OTA</span>
+      </div>
+      <div class="kv-grid" id="sysInfo"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div><h2>Firmware Update (Wireless OTA)</h2><p>SHA-256 read-back verification + Stage-2 automatic rollback</p></div>
+        <span class="pill blue">Max 640 KB</span>
+      </div>
       <div class="field">
-        <label>IP Mode</label>
-        <select id="cfg-ipm" onchange="toggleStaticIp()">
-          <option value="0">DHCP (Automatic)</option>
-          <option value="1">Static IP</option>
-        </select>
-      </div>
-      <div id="staticIpBox" class="grid" style="display:none">
-        <div class="field"><label>Static IP Address</label><input type="text" id="cfg-sip" placeholder="192.168.1.50"></div>
-        <div class="field"><label>Subnet Mask</label><input type="text" id="cfg-smask" placeholder="255.255.255.0"></div>
-        <div class="field"><label>Gateway</label><input type="text" id="cfg-sgw" placeholder="192.168.1.1"></div>
-        <div class="field"><label>DNS Server (optional)</label><input type="text" id="cfg-sdns" placeholder="1.1.1.1 or Gateway IP"></div>
-      </div>
-      <div class="actions"><button class="btn" onclick="saveIpCfg()">Save Network Settings</button></div>
-    </div>
-    <div class="card">
-      <h2>Status LED &amp; Stealth Mode</h2>
-      <label class="toggle"><input type="checkbox" id="cfg-leds"> Stealth Mode (Status LED Off)</label>
-      <div class="field" style="margin-top:10px">
-        <label>Normal LED Brightness: <strong id="ledbLbl">100%</strong></label>
-        <input type="range" id="cfg-ledb" min="0" max="100" step="5" value="100" oninput="$('ledbLbl').textContent=this.value+'%'" style="width:100%;accent-color:var(--accent)">
-        <small>Also controllable live from Home Assistant (Stealth Mode switch &amp; LED Brightness slider).</small>
-      </div>
-      <div class="actions"><button class="btn" onclick="saveLedCfg()">Save LED Settings</button></div>
-    </div>
-    <div class="card">
-      <h2>Config Backup &amp; Restore</h2>
-      <div class="field">
-        <label>Restore Backup (.json)</label>
-        <input type="file" id="cfgImportFile" accept=".json,application/json" style="padding:8px;border:1px dashed var(--border);border-radius:9px;background:var(--card2);color:var(--fg);width:100%">
-        <small>Export omits passwords for safety; importing preserves existing passwords unless present in the file.</small>
-      </div>
-      <div class="actions">
-        <button class="btn btn-ghost" onclick="exportCfg()">Export Config (.json)</button>
-        <button class="btn" onclick="importCfg()">Import Config</button>
-      </div>
-    </div>
-    <div class="card">
-      <h2>Web UI Security &amp; HTTPS (TLS 1.3)</h2>
-      <div class="grid">
-        <div class="field"><label>New Admin Password</label><input type="password" id="cfg-apass" maxlength="31" placeholder="8-31 printable ASCII characters"></div>
-        <div class="field"><label>Confirm New Password</label><input type="password" id="cfg-apass2" maxlength="31" placeholder="Re-enter new password"></div>
-      </div>
-      <div class="field"><small id="apassHint">Password protection is required (8–31 printable ASCII characters). If forgotten, hold the physical M button for 3s (blinking blue) to enter Wi-Fi Setup Mode (192.168.0.1) to reset it.</small></div>
-      <div class="actions"><button class="btn" onclick="saveAdminPass()">Update Password</button></div>
-      <div id="tlsSecBox" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
-        <label class="toggle"><input type="checkbox" id="cfg-htpo"> HTTPS Only (redirect HTTP port 80 &rarr; HTTPS port 443)</label>
-        <div class="code-box" id="tlsInfoBox" style="margin-top:8px">TLS: loading...</div>
-        <div class="actions">
-          <button class="btn" onclick="saveHttpsCfg()">Save HTTPS Policy</button>
-          <button class="btn btn-ghost" onclick="regenHttpsCert()">Regenerate HTTPS Cert</button>
-        </div>
-      </div>
-    </div>
-    <div class="card">
-      <h2>Firmware Update (Local OTA)</h2>
-      <div class="field">
-        <label>Firmware Binary (<code>garadget-ota.bin</code>, up to 640 KB)</label>
-        <input type="file" id="otaFile" accept=".bin" style="padding:8px;border:1px dashed var(--border);border-radius:9px;background:var(--card2);color:var(--fg);width:100%">
-        <small>Streams over HTTPS/HTTP into SPI2 staging flash, verifies SHA-256 read-back, and swaps via Stage-2 bootloader with automatic rollback.</small>
+        <label>Firmware Binary (<code>garadget-ota.bin</code>)</label>
+        <input type="file" id="otaFile" accept=".bin" class="file-box">
+        <small>Streams in 2.5 KB keep-alive chunks over HTTP or HTTPS into SPI2 staging flash.</small>
       </div>
       <div id="otaProgWrap" style="display:none;margin:10px 0">
-        <div class="meter-head"><span id="otaStage">Uploading...</span><strong id="otaPct">0%</strong></div>
+        <div style="display:flex;justify-content:space-between;font-size:.82rem;margin-bottom:4px">
+          <span id="otaStage">Uploading...</span><strong id="otaPct">0%</strong>
+        </div>
         <div class="bar"><div class="bar-fill" id="otaBar" style="width:0%"></div></div>
       </div>
-      <div class="actions">
-        <button class="btn" id="otaBtn" onclick="uploadOta()">Upload &amp; Flash Firmware</button>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="otaBtn" onclick="uploadOta()">Upload &amp; Flash Firmware</button>
       </div>
     </div>
+
     <div class="card">
-      <h2>Device Actions</h2>
-      <div class="actions">
+      <div class="card-head">
+        <div><h2>Maintenance &amp; Recovery</h2><p>Reboot, SoftAP provisioning &amp; factory reset</p></div>
+      </div>
+      <div class="btn-row">
         <button class="btn btn-ghost" onclick="sysAction('reboot')">Reboot Device</button>
-        <button class="btn btn-stop" onclick="if(confirm('Enter SoftAP Wi-Fi setup mode (192.168.0.1)?'))sysAction('wifi-setup')">Wi-Fi Setup Mode</button>
-        <button class="btn btn-stop" onclick="if(confirm('Forget all saved Wi-Fi networks and enter SoftAP setup? (Door & MQTT settings are kept)'))sysAction('clear-wifi')">Forget Wi-Fi &amp; Setup</button>
-        <button class="btn btn-danger" onclick="if(confirm('Reset ALL settings to factory defaults?'))sysAction('factory-reset')">Factory Reset</button>
+        <button class="btn btn-ghost" onclick="if(confirm('Enter SoftAP Wi-Fi setup mode (192.168.0.1)?'))sysAction('wifi-setup')">Wi-Fi Setup Mode</button>
+        <button class="btn btn-ghost" onclick="if(confirm('Forget saved Wi-Fi and enter SoftAP setup? (Door & MQTT settings are kept)'))sysAction('clear-wifi')">Forget Wi-Fi &amp; Setup</button>
+        <button class="btn btn-danger-ghost" onclick="if(confirm('Reset ALL settings to factory defaults?'))sysAction('factory-reset')">Factory Reset</button>
       </div>
     </div>
   </section>
 </div>
 
-<div id="authModal">
+<div class="modal" id="authModal">
   <div class="card">
-    <h2>Authentication Required</h2>
-    <div class="field"><label>Admin Password</label><input type="password" id="loginPass" onkeydown="if(event.key==='Enter')doLogin()"><small>Forgot password? Hold the physical M button for 3s to enter Wi-Fi Setup Mode (192.168.0.1) and reset it.</small></div>
-    <button class="btn" id="loginBtn" style="width:100%" onclick="doLogin()">Unlock</button>
+    <div class="card-head"><div><h2>Authentication Required</h2><p>Enter your local Web Admin Password</p></div></div>
+    <div class="field">
+      <label>Admin Password</label>
+      <input type="password" id="loginPass" onkeydown="if(event.key==='Enter')doLogin()">
+      <small>Forgot password? Hold the physical M button for 3s (blinking blue) to enter Wi-Fi Setup Mode (192.168.0.1) and reset it.</small>
+    </div>
+    <button class="btn btn-primary" id="loginBtn" style="width:100%" onclick="doLogin()">Unlock Dashboard</button>
   </div>
 </div>
-<div id="setupModal">
+
+<div class="modal" id="setupModal">
   <div class="card">
-    <h2>Admin Password Required</h2>
-    <p style="font-size:.86rem;color:var(--muted);margin-bottom:12px">No Web Admin Password is set on this device. For security, passwords cannot be claimed over the LAN.</p>
-    <p style="font-size:.84rem;color:var(--fg)">Connect to the device's Wi-Fi Setup hotspot (<code>Garadget-XXXX</code> &rarr; <code>http://192.168.0.1/</code>) or use USB Serial (<code>set apass &lt;password&gt;</code>) to configure an admin password (8–31 printable ASCII characters).</p>
+    <div class="card-head"><div><h2>Admin Password Required</h2><p>Passwords cannot be claimed over LAN for security</p></div></div>
+    <p style="font-size:.84rem;color:var(--fg2)">Connect to the device's Wi-Fi Setup hotspot (<code>Garadget-XXXX</code> &rarr; <code>http://192.168.0.1/</code>) or use USB Serial (<code>set apass &lt;password&gt;</code>) to configure an 8&ndash;31 character admin password.</p>
   </div>
 </div>
-<div id="toast"></div>
+
+<div class="toast" id="toast"></div>
 
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let authToken=sessionStorage.getItem('g_auth')||'';
-let curCfg={};
-let otaBusy=false;
+let curCfg={},lastTls={},lastPerf=null,otaBusy=false;
 const modes=['Laser','Switch NO','Switch NC'];
+const evNames=['Closed','Open','Closing','Opening','Stopped','Boot','Online','Offline','Config'];
 
 function toast(msg,err){
   const t=$('toast');t.textContent=msg;t.style.borderColor=err?'var(--danger)':'var(--accent)';
@@ -394,19 +592,26 @@ function toast(msg,err){
 function setTheme(th){
   document.documentElement.setAttribute('data-theme',th);
   localStorage.setItem('g_theme',th);
-  $('thDark').classList.toggle('active',th!=='light');
-  $('thLight').classList.toggle('active',th==='light');
-  $('thDark').setAttribute('aria-pressed',String(th!=='light'));
-  $('thLight').setAttribute('aria-pressed',String(th==='light'));
+  $('themeIco').innerHTML=th==='light'
+    ?'<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'
+    :'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>';
 }
+function toggleTheme(){setTheme(document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark');}
 setTheme(localStorage.getItem('g_theme')||(matchMedia('(prefers-color-scheme:light)').matches?'light':'dark'));
 
-document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('#tabs button,.tab').forEach(el=>el.classList.remove('active'));
-  b.classList.add('active');$('tab-'+b.dataset.tab).classList.add('active');
-  if(b.dataset.tab==='sys'){pollPerf().then(loadTlsInfo);}
-  if(b.dataset.tab==='mqtt')loadTlsInfo();
-});
+function setView(name,btn){
+  document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+  document.querySelectorAll('#mainNav button').forEach(b=>b.classList.remove('active'));
+  $('v-'+name).classList.add('active');btn.classList.add('active');
+  if(name==='settings')loadTlsInfo();
+  if(name==='system')pollPerf();
+}
+function setSub(id,btn){
+  document.querySelectorAll('.subpane').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('#settingsNav button').forEach(b=>b.classList.remove('active'));
+  $(id).classList.add('active');btn.classList.add('active');
+  if(id==='s-net'||id==='s-mqtt')loadTlsInfo();
+}
 
 async function api(path,method='GET',body=null){
   const h={'Accept':'application/json'};
@@ -427,18 +632,13 @@ async function api(path,method='GET',body=null){
 async function doLogin(){
   const btn=$('loginBtn'),inp=$('loginPass');
   const tok=inp.value;if(!tok){toast('Enter admin password',true);return;}
-  btn.disabled=true;
-  authToken=tok;
+  btn.disabled=true;authToken=tok;
   try{
-    const ok=await loadConfig();
-    if(ok){
-      sessionStorage.setItem('g_auth',authToken);
-      inp.value='';
+    if(await loadConfig()){
+      sessionStorage.setItem('g_auth',authToken);inp.value='';
       $('authModal').style.display='none';
       await pollStatus();
-    }else{
-      inp.focus();inp.select();
-    }
+    }else{inp.focus();inp.select();}
   }finally{btn.disabled=false;}
 }
 
@@ -446,12 +646,15 @@ function minToTime(m){return String(Math.floor(m/60)).padStart(2,'0')+':'+String
 function timeToMin(t){if(!t||!t.includes(':'))return 0;const[h,m]=t.split(':').map(Number);return (h*60+m)%1440;}
 
 function updateDoorGraphic(st){
-  const g=$('doorPanels'),el=$('doorStatus');
-  el.textContent=st;el.className='status-label status-'+st;
-  const rects=g.querySelectorAll('rect');
+  const el=$('doorStatus'),bd=$('doorBadge'),rects=$('doorSlats').querySelectorAll('rect');
+  el.textContent=st;
+  const moving=st==='opening'||st==='closing';
+  el.className='status-big '+(st==='closed'?'st-closed':st==='open'?'st-open':moving?'st-moving':'st-stopped');
+  bd.textContent=st==='closed'?'Secure':st==='open'?'Open':moving?'In Motion':'Partial';
+  bd.className='pill '+(st==='closed'?'':st==='open'?'danger':'warn');
   const shown=st==='closed'?4:st==='open'?0:2;
-  rects.forEach((r,i)=>r.style.opacity=i<shown?1:0.08);
-  g.setAttribute('fill',st==='closed'?'var(--accent)':st==='open'?'var(--danger)':'var(--warn)');
+  const col=st==='closed'?'var(--accent)':st==='open'?'var(--danger)':'var(--warn)';
+  rects.forEach((r,i)=>{r.style.opacity=i<shown?1:0.08;r.setAttribute('fill',col);});
 }
 
 async function pollStatus(){
@@ -459,294 +662,268 @@ async function pollStatus(){
   try{
     const s=await api('/api/status');
     updateDoorGraphic(s.status);
-    $('doorTime').textContent=s.time;
-    $('localTime').textContent=s.localTime||'Unsynced';
-    $('reflVal').textContent=s.sensor+'%';
-    $('threshVal').textContent=s.threshold+'%';
-    $('reflBar').style.width=Math.min(100,s.sensor)+'%';
-    $('threshMark').style.left=Math.min(100,s.threshold)+'%';
-    $('brightVal').textContent=s.bright+'%';
-    $('rawVal').textContent=s.raw;
-    $('rssiVal').textContent=s.signal+' dBm';
-    $('modeVal').textContent=modes[s.smode]||'Laser';
-    $('dotWifi').className='dot '+(s.wifiReady?'ok':'err');
-    $('pillWifi').textContent=s.wifiReady?(s.signal+' dBm'):'Offline';
-    $('dotMqtt').className='dot '+(!s.mqttEnabled?'':s.mqttConnected?'ok':'warn');
-    $('pillMqtt').textContent=!s.mqttEnabled?'MQTT Off':(s.mqttConnected?'MQTT OK':'MQTT Retry');
-    const al=$('alertsList');
-    if(s.alerts&&s.alerts.length){
-      al.innerHTML=s.alerts.map(a=>`<li><strong>${esc(a.type)}</strong><span>${esc(a.data)}</span><span style="color:var(--muted)">@${esc(a.up)}s</span></li>`).join('');
-    }
-    const info=[
-      ['Firmware',s.ver],['Device OS',s.sys],['Device ID',s.id],['SSID',s.ssid],
-      ['IP Address',s.ip],['Subnet',s.snet],['Gateway',s.gway],['DNS Server',s.dns],['MAC',s.mac],
-      ['Uptime',s.uptime],['Free RAM',Math.round(s.freeMem/1024)+' KB'],['NTP Synced',s.ntpSynced?'Yes':'No']
+    $('doorSub').textContent=(s.status.charAt(0).toUpperCase()+s.status.slice(1))+' for '+s.time+(s.ntpSynced&&s.localTime?' · Local time '+s.localTime:'');
+
+    const mqTxt=s.mqttEnabled?(s.mqttConnected?'MQTT Online':'MQTT Connecting'):'MQTT Off';
+    $('hdrMeta').textContent=(s.ssid||'Wi-Fi')+' · '+s.signal+' dBm · '+mqTxt;
+    $('hdrDot').className='dot'+(s.wifiReady?'':' err');
+
+    $('kpiSensor').textContent=s.sensor+'%';
+    $('kpiReflBar').style.width=Math.min(100,s.sensor)+'%';
+    $('kpiThreshTick').style.left=Math.min(100,s.threshold)+'%';
+    $('kpiSensorSub').textContent='Threshold '+s.threshold+'% · '+(modes[s.smode]||'Laser');
+    $('calLive').textContent=s.sensor+'%';
+
+    $('kpiBright').textContent=s.bright+'%';
+    $('kpiBrightBar').style.width=Math.min(100,s.bright)+'%';
+    $('kpiRawSub').textContent='Raw ADC '+s.raw+' / 4095';
+
+    $('kpiConn').textContent=s.wifiReady?'Online':'Offline';
+    $('kpiConnSub').innerHTML='Wi-Fi '+s.signal+' dBm · '+esc(s.ip)+'<br>'+esc(mqTxt);
+
+    const mp=$('mqttPill');
+    mp.textContent=s.mqttEnabled?(s.mqttConnected?'Connected':'Connecting'):'Disabled';
+    mp.className='pill '+(s.mqttEnabled?(s.mqttConnected?'':'warn'):'muted');
+
+    const alerts=s.alerts||[];
+    $('alertCount').textContent=alerts.length+' event'+(alerts.length===1?'':'s');
+    $('alertFeed').innerHTML=alerts.length
+      ?alerts.slice().reverse().map(a=>{
+          const dc=a.data==='closed'?'':a.data==='open'?'err':'blue';
+          return `<li><span class="feed-l"><span class="dot ${dc}"></span><strong>${esc(a.type)}</strong><span style="color:var(--muted)">${esc(a.data)}</span></span><span class="feed-t">up ${a.up}s</span></li>`;
+        }).join('')
+      :'<li><span class="feed-l"><span class="dot blue"></span><span>No alerts recorded yet</span></span><span class="feed-t">--</span></li>';
+
+    const rows=[
+      ['Firmware','Garadget Local '+s.ver],['OS Kernel',s.sys||'FreeRTOS'],
+      ['Device UID',s.id],['Uptime',s.uptime],
+      ['Wi-Fi SSID',s.ssid||'-'],['IP Address',s.ip],
+      ['Subnet / GW',s.snet+' / '+s.gway],['DNS Server',s.dns],
+      ['MAC Address',s.mac],['Local Time',s.ntpSynced&&s.localTime?s.localTime:'Unsynced']
     ];
-    $('sysInfo').innerHTML=info.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v||'-')}</dd>`).join('');
-    if($('tab-sys').classList.contains('active'))pollPerf();
+    if(lastPerf){
+      rows.push(['Last Reset',lastPerf.reset||'--'],['OTA State',lastPerf.ota||'idle']);
+    }
+    $('sysInfo').innerHTML=rows.map(([k,v])=>`<div class="kv-item"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('');
   }catch(e){}
 }
 
 async function pollPerf(){
-  if($('authModal').style.display==='flex'||$('setupModal').style.display==='flex'||!authToken)return;
+  if(otaBusy||!authToken)return;
   try{
     const p=await api('/api/perf');
-    $('perfCard').style.display='block';
-    const act=(p.cpuActive/10).toFixed(1),idl=(p.idle/10).toFixed(1);
-    const cpuEl=$('perfCpu');
-    cpuEl.textContent=act+'%';
-    cpuEl.className=p.cpuActive>850?'sf-err':p.cpuActive>600?'sf-warn':'sf-ok';
-    $('perfIdle').textContent=idl+'% idle';
-    $('perfHeap').textContent=(p.heapFree/1024).toFixed(1)+' KB';
-    $('perfHeapMin').textContent='min '+(p.heapMin/1024).toFixed(1)+' / '+Math.round(p.heapTotal/1024)+' KB';
-    $('perfFs').textContent=p.fsUsed+' / '+p.fsTotal+' blk';
-    $('perfEth').textContent=p.ethTx+' / '+p.ethRx;
-    $('perfRssi').textContent='TX / RX · '+p.rssi+' dBm';
-    $('perfMqtt').textContent='MQTT Transport: '+(p.mqttTcp||'-')+' · Last CONNACK: '+p.mqttAck;
+    lastPerf=p;
+    const cpu=(p.cpuActive/10).toFixed(1),idle=(p.idle/10).toFixed(1);
+    $('perfCpu').textContent=cpu+'%';$('perfIdle').textContent=idle+'% idle · 120 MHz';
+    $('perfCpuBar').style.width=Math.min(100,parseFloat(cpu))+'%';
+
+    const hf=(p.heapFree/1024).toFixed(1),hm=(p.heapMin/1024).toFixed(1),ht=(p.heapTotal/1024).toFixed(0);
+    const hUsedPct=Math.round(((p.heapTotal-p.heapFree)/Math.max(1,p.heapTotal))*100);
+    $('perfHeap').textContent=hf+' KB';$('perfHeapMin').textContent='min '+hm+' / '+ht+' KB';
+    $('perfHeapBar').style.width=Math.min(100,hUsedPct)+'%';
+
+    $('perfFs').textContent=p.fsUsed+' / '+p.fsTotal;
+    $('perfFsBar').style.width=Math.min(100,Math.round((p.fsUsed/Math.max(1,p.fsTotal))*100))+'%';
+
+    $('perfRssi').textContent=p.rssi+' dBm';
+    $('perfEth').textContent='TX '+p.ethTx+' · RX '+p.ethRx;
+    $('perfRssiBar').style.width=Math.max(5,Math.min(100,Math.round((p.rssi+100)*1.6)))+'%';
+
+    $('perfMqtt').textContent='MQTT Transport: '+(p.mqttTcp||'-')+' (CONNACK='+p.mqttAck+')';
+    $('otaPill').textContent='OTA: '+(p.ota||'idle');
     $('perfTasks').innerHTML=(p.tasks||[]).map(t=>{
-      const pct=(t.cpu/10).toFixed(1);
-      const w=Math.min(100,t.cpu/10);
-      const sc=t.sf<256?'sf-err':t.sf<512?'sf-warn':'sf-ok';
-      return `<tr><td><strong>${esc(t.n)}</strong></td><td class="num">${t.p}</td><td class="num"><span class="cpu-bar"><i style="width:${w}%"></i></span>${pct}%</td><td class="num ${sc}">${t.sf} B</td></tr>`;
+      const cls=t.n==='IDLE'?'muted':t.sf<300?'danger':t.sf<500?'warn':'';
+      return `<tr><td${t.n==='IDLE'?' style="color:var(--muted)"':''}><strong>${esc(t.n)}</strong></td><td class="num">${t.p}</td><td class="num">${(t.cpu/10).toFixed(1)}%</td><td class="num"><span class="pill ${cls}">${t.sf} B</span></td></tr>`;
     }).join('');
   }catch(e){}
 }
 
-async function loadConfig(){
-  try{
-    const c=await api('/api/config');curCfg=c;
-    $('hdrName').textContent=c.nme||'Garadget';
-    $('hdrSub').textContent='v'+c.ver+' · Device OS '+c.sys;
-    $('cfg-nme').value=c.nme||'';
-    $('cfg-smode').value=String(c.smode||0);
-    $('cfg-srt').value=c.srt;
-    $('cfg-rdt').value=c.rdt;
-    $('cfg-srr').value=c.srr;
-    $('cfg-mtt').value=c.mtt;
-    $('cfg-rlt').value=c.rlt;
-    $('cfg-rlp').value=c.rlp;
-    $('cfg-mqtt').checked=!!c.mqtt;
-    $('cfg-ha').checked=!!c.ha;
-    $('cfg-mqts').checked=!!c.mqts;
-    $('cfg-mqinsec').checked=!!c.mqinsec;
-    $('cfg-htpo').checked=!!c.htpo;
-    $('mqttTlsBox').style.display=c.mqts?'block':'none';
-    $('cfg-mqhost').value=c.mqhost||'';
-    $('cfg-mqpt').value=c.mqpt||1883;
-    $('cfg-mqus').value=c.mqus||'';
-    $('cfg-mqpw').value='';
-    $('cfg-mqpw').placeholder=c.mqpwSet?'(password saved — leave blank to keep)':'Optional MQTT password';
-    $('cfg-mqpw-clr').checked=false;
-    $('mqpwClrWrap').style.display=c.mqpwSet?'flex':'none';
-    $('cfg-mqto').value=c.mqto||15;
-    $('cfg-hapfx').value=c.hapfx||'homeassistant';
-    const tid=(c.nme||'').replace(/ /g,'_').replace(/[^a-zA-Z0-9_-]/g,'')||'garadget';
-    $('mqttTopics').textContent=`Topics: garadget/${tid}/{status,command,config,set-config,set-threshold,set-stealth,set-led-brightness,alert,LWT}`;
-    $('cfg-aot').value=c.aot||0;
-    $('cfg-ans').value=minToTime(c.ans||0);
-    $('cfg-ane').value=minToTime(c.ane||0);
-    $('cfg-tzo').value=c.tzo||'0';
-    $('cfg-ntp').value=c.ntp||'pool.ntp.org';
-    document.querySelectorAll('#aevChecks input').forEach(ch=>{ch.checked=!!((c.aev||0)&(1<<Number(ch.dataset.bit)));});
-    $('apassHint').textContent='Password protection is ENABLED. Forgot it? Hold the M button for 3s to enter Wi-Fi Setup Mode (192.168.0.1) to reset it.';
-    $('cfg-ipm').value=String(c.ipm||0);
-    $('cfg-sip').value=c.sip||'';
-    $('cfg-smask').value=c.smask||'255.255.255.0';
-    $('cfg-sgw').value=c.sgw||'';
-    $('cfg-sdns').value=c.sdns||'';
-    $('cfg-leds').checked=!!c.leds;
-    $('cfg-ledb').value=String(c.ledb??100);
-    $('ledbLbl').textContent=(c.ledb??100)+'%';
-    toggleStaticIp();
-    await loadTlsInfo();
-    return true;
-  }catch(e){return false;}
-}
+function toggleStaticIp(){$('staticIpBox').style.display=$('cfg-ipm').value==='1'?'grid':'none';}
 
-function onMqtsToggle(){
-  const on=$('cfg-mqts').checked;
-  $('mqttTlsBox').style.display=on?'block':'none';
-  const pt=$('cfg-mqpt');
-  if(on&&Number(pt.value)===1883)pt.value=8883;
-  else if(!on&&Number(pt.value)===8883)pt.value=1883;
+function syncHttpsUi(){
+  const on=$('cfg-htps').checked;
+  $('httpsBody').style.display=on?'block':'none';
+  if(!on)$('cfg-htpo').checked=false;
+  const pill=$('httpsPill');
+  if(!on){pill.textContent='Disabled';pill.className='pill muted';}
+  else if(lastTls.srvCert){pill.textContent='Active (TLS 1.3)';pill.className='pill';}
+  else{pill.textContent='Will Generate Cert';pill.className='pill warn';}
 }
 
 async function loadTlsInfo(){
   if(!authToken)return;
   try{
     const t=await api('/api/tls');
-    $('tlsSecBox').style.display='block';
-    $('caStatus').textContent=t.caCert?'Loaded (/ca.pem)':'Not uploaded';
-    const fp=t.fp?(t.fp.slice(0,16)+'...'+t.fp.slice(-16)):'-';
-    const hs=(t.httpsProto&&t.httpsProto!=='-')?(t.httpsProto+' · '+t.httpsCipher):'Ready on :443';
-    const ms=(t.mqttsProto&&t.mqttsProto!=='-')?(t.mqttsProto+' · '+t.mqttsCipher):'Idle';
-    $('tlsInfoBox').textContent='HTTPS Cert: '+(t.subj||'-')+' | SHA-256: '+fp+'\nHTTPS: '+hs+' | MQTTS: '+ms;
+    lastTls=t;
+    $('caStat').textContent=t.caCert?'Loaded (/ca.pem)':'None';
+    $('caStat').className='pill '+(t.caCert?'':'muted');
+    if(t.srvCert){
+      $('certStat').textContent=(t.httpsProto||'TLS 1.3')+(t.httpsCipher?' · ChaCha20':'');
+      $('certStat').className='pill';
+      $('certInfo').innerHTML='Subject: '+esc(t.subj)+'<br>SHA-256: '+esc(t.fp);
+      const lnk=$('openHttpsLink');
+      if(t.httpsEnabled&&location.protocol!=='https:'){
+        lnk.href='https://'+location.hostname+'/';lnk.style.display='inline-flex';
+      }else{lnk.style.display='none';}
+    }else{
+      $('certStat').textContent='Not generated';
+      $('certStat').className='pill muted';
+      $('certInfo').textContent='Enable HTTPS and click Save (or Generate Certificate) to create an ECDSA P-256 certificate in LittleFS (~1s).';
+      $('openHttpsLink').style.display='none';
+    }
+    syncHttpsUi();
   }catch(e){}
 }
 
-function saveHttpsCfg(){
-  saveCfg({htpo:$('cfg-htpo').checked?1:0});
-}
-
-async function regenHttpsCert(){
-  if(!confirm('Generate a new self-signed ECDSA P-256 HTTPS certificate? Browsers will prompt to accept the new certificate.'))return;
-  try{
-    await api('/api/tls/regen','POST',{});
-    toast('New HTTPS certificate generated');
-    loadTlsInfo();
-  }catch(e){toast('Certificate regeneration failed',true);}
-}
-
-async function uploadCaCert(){
-  const inp=$('caFile');
-  if(!inp.files||!inp.files.length){toast('Select a PEM CA certificate file first',true);return;}
-  const txt=await inp.files[0].text();
-  if(txt.length===0||txt.length>6000){toast('CA file must be 1..6000 bytes',true);return;}
-  try{
-    const h={'Content-Type':'application/x-pem-file','Accept':'application/json'};
-    if(authToken)h['X-Auth-Token']=authToken;
-    const r=await fetch('/api/tls/ca',{method:'POST',headers:h,body:txt});
-    if(!r.ok)throw new Error('HTTP '+r.status);
-    inp.value='';
-    toast('CA certificate uploaded to /ca.pem');
-    loadTlsInfo();
-  }catch(e){toast('Invalid PEM CA certificate',true);}
-}
-
-async function clearCaCert(){
-  if(!confirm('Remove saved /ca.pem certificate?'))return;
-  try{
-    const h={'Content-Type':'application/x-pem-file','Accept':'application/json'};
-    if(authToken)h['X-Auth-Token']=authToken;
-    const r=await fetch('/api/tls/ca',{method:'POST',headers:h,body:''});
-    if(!r.ok)throw new Error('HTTP '+r.status);
-    toast('CA certificate removed');
-    loadTlsInfo();
-  }catch(e){toast('Failed to clear CA certificate',true);}
-}
-
-function toggleStaticIp(){$('staticIpBox').style.display=$('cfg-ipm').value==='1'?'grid':'none';}
-
-function saveLedCfg(){
-  saveCfg({leds:$('cfg-leds').checked?1:0,ledb:Number($('cfg-ledb').value)});
-}
-
-async function exportCfg(){
+async function loadConfig(){
   try{
     const c=await api('/api/config');
-    const clean={};
-    ['nme','rdt','mtt','rlt','rlp','srr','srt','smode','aev','aot','ans','ane','tzo','ntp','mqtt','ha','hapfx','mqhost','mqpt','mqus','mqto','mqts','mqinsec','htpo','ipm','sip','smask','sgw','sdns','leds','ledb'].forEach(k=>{if(c[k]!==undefined)clean[k]=c[k];});
-    const blob=new Blob([JSON.stringify(clean,null,2)],{type:'application/json'});
-    const a=document.createElement('a');
-    a.href=URL.createObjectURL(blob);
-    a.download='garadget-'+(c.nme||'config').replace(/[^a-zA-Z0-9_-]/g,'_')+'-backup.json';
-    a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-    toast('Config backup downloaded');
-  }catch(e){toast('Export failed',true);}
+    curCfg=c;
+    $('devTitle').textContent=c.nme||'Garadget';
+    document.title=(c.nme||'Garadget')+' — Local';
+    ['nme','smode','srt','rdt','srr','mtt','rlt','rlp','aot','tzo','ntp','mqhost','mqpt','mqus','mqto','hapfx','sip','smask','sgw','sdns'].forEach(k=>{
+      if($('cfg-'+k)&&c[k]!==undefined)$('cfg-'+k).value=c[k];
+    });
+    $('cfg-ipm').value=String(c.ipm||0);toggleStaticIp();
+    $('cfg-leds').checked=!!c.leds;
+    $('cfg-ledb').value=(c.ledb!==undefined?c.ledb:100);$('ledbLbl').textContent=$('cfg-ledb').value+'%';
+    $('cfg-ans').value=minToTime(c.ans||0);$('cfg-ane').value=minToTime(c.ane||0);
+    $('cfg-mqtt').checked=!!c.mqtt;$('cfg-ha').checked=!!c.ha;
+    $('cfg-mqts').checked=!!c.mqts;$('cfg-mqinsec').checked=!!c.mqinsec;
+    $('cfg-htps').checked=!!c.htps;$('cfg-htpo').checked=!!c.htpo;
+    $('mqpwHint').textContent=c.mqpwSet?'A password is saved (leave blank to keep)':'No password set';
+    $('aevBits').innerHTML=evNames.map((n,i)=>`<label class="chip"><input type="checkbox" data-bit="${i}" ${(c.aev&(1<<i))?'checked':''}> ${n}</label>`).join('');
+    syncHttpsUi();
+    return true;
+  }catch(e){return false;}
 }
 
-async function importCfg(){
-  const inp=$('cfgImportFile');
-  if(!inp.files||!inp.files.length){toast('Select a .json backup file first',true);return;}
-  try{
-    const raw=JSON.parse(await inp.files[0].text());
-    const allowed=['nme','rdt','mtt','rlt','rlp','srr','srt','smode','aev','aot','ans','ane','tzo','ntp','mqtt','ha','hapfx','mqhost','mqip','mqpt','mqus','mqpw','mqto','mqts','mqinsec','htpo','ipm','sip','smask','sgw','sdns','leds','ledb'];
-    const clean={};
-    allowed.forEach(k=>{if(raw[k]!==undefined)clean[k]=raw[k];});
-    const count=Object.keys(clean).length;
-    if(!count){toast('No valid config keys found in file',true);return;}
-    if(!confirm('Restore '+count+' settings from '+inp.files[0].name+'?'))return;
-    await saveCfg(clean);inp.value='';
-  }catch(e){toast('Invalid JSON backup file',true);}
+async function sendCmd(command){
+  try{await api('/api/command','POST',{command});toast('Sent: '+command);setTimeout(pollStatus,350);}
+  catch(e){toast('Command failed: '+e.message,true);}
 }
-
-async function saveIpCfg(){
-  const ipm=Number($('cfg-ipm').value);
-  const p={ipm,sip:$('cfg-sip').value.trim(),smask:$('cfg-smask').value.trim()||'255.255.255.0',sgw:$('cfg-sgw').value.trim(),sdns:$('cfg-sdns').value.trim()};
-  const changed=ipm!==Number(curCfg.ipm||0)||p.sip!==(curCfg.sip||'')||p.smask!==(curCfg.smask||'255.255.255.0')||p.sgw!==(curCfg.sgw||'')||p.sdns!==(curCfg.sdns||'');
-  try{
-    await api('/api/config','POST',p);
-    if(!changed){toast('Network settings unchanged');return;}
-    toast(ipm?'Static IP saved! Rebooting to '+p.sip+'...':'Switched to DHCP! Rebooting...');
-  }catch(e){toast('Invalid IP / Subnet / Gateway',true);}
-}
-
-async function sendCmd(cmd){
-  try{await api('/api/command','POST',{command:cmd});toast('Sent: '+cmd);setTimeout(pollStatus,400);}
-  catch(e){toast('Command failed',true);}
-}
-
-async function saveCfg(payload){
-  try{await api('/api/config','POST',payload);toast('Settings saved');await loadConfig();pollStatus();}
-  catch(e){toast('Save failed — check values',true);}
+async function savePatch(obj,msg){
+  try{await api('/api/config','POST',obj);toast(msg||'Saved');await loadConfig();return true;}
+  catch(e){toast('Save failed: '+e.message,true);return false;}
 }
 
 function saveDoorCfg(){
-  saveCfg({
-    nme:$('cfg-nme').value.trim(),smode:Number($('cfg-smode').value),
-    srt:Number($('cfg-srt').value),rdt:Number($('cfg-rdt').value),
-    srr:Number($('cfg-srr').value),mtt:Number($('cfg-mtt').value),
-    rlt:Number($('cfg-rlt').value),rlp:Number($('cfg-rlp').value)
-  });
+  savePatch({nme:$('cfg-nme').value.trim(),smode:+$('cfg-smode').value,srt:+$('cfg-srt').value,rdt:+$('cfg-rdt').value,srr:+$('cfg-srr').value,mtt:+$('cfg-mtt').value,rlt:+$('cfg-rlt').value,rlp:+$('cfg-rlp').value},'Door settings saved');
 }
-
-function saveMqttCfg(){
-  const p={
-    mqtt:$('cfg-mqtt').checked?1:0,ha:$('cfg-ha').checked?1:0,
-    mqts:$('cfg-mqts').checked?1:0,mqinsec:$('cfg-mqinsec').checked?1:0,
-    mqhost:$('cfg-mqhost').value.trim(),mqpt:Number($('cfg-mqpt').value),
-    mqus:$('cfg-mqus').value.trim(),mqto:Number($('cfg-mqto').value),
-    hapfx:$('cfg-hapfx').value.trim()||'homeassistant'
-  };
-  if($('cfg-mqpw-clr').checked)p.mqpw='';
-  else if($('cfg-mqpw').value.length>0)p.mqpw=$('cfg-mqpw').value;
-  saveCfg(p);
+function saveLedCfg(){
+  savePatch({leds:$('cfg-leds').checked?1:0,ledb:+$('cfg-ledb').value},'LED settings saved');
 }
-
 function saveAlertCfg(){
-  let aev=0;
-  document.querySelectorAll('#aevChecks input').forEach(ch=>{if(ch.checked)aev|=(1<<Number(ch.dataset.bit));});
-  saveCfg({
-    aev,aot:Number($('cfg-aot').value),
-    ans:timeToMin($('cfg-ans').value),ane:timeToMin($('cfg-ane').value),
-    tzo:$('cfg-tzo').value.trim(),ntp:$('cfg-ntp').value.trim()
-  });
+  let aev=0;document.querySelectorAll('#aevBits input').forEach(cb=>{if(cb.checked)aev|=(1<<+cb.dataset.bit);});
+  savePatch({aev,aot:+$('cfg-aot').value,ans:timeToMin($('cfg-ans').value),ane:timeToMin($('cfg-ane').value),tzo:$('cfg-tzo').value.trim(),ntp:$('cfg-ntp').value.trim()},'Alert & time settings saved');
 }
-
+function onMqtsToggle(){
+  const pt=$('cfg-mqpt');
+  if($('cfg-mqts').checked&&pt.value==='1883')pt.value='8883';
+  if(!$('cfg-mqts').checked&&pt.value==='8883')pt.value='1883';
+}
+function saveMqttCfg(){
+  const p={mqtt:$('cfg-mqtt').checked?1:0,ha:$('cfg-ha').checked?1:0,mqhost:$('cfg-mqhost').value.trim(),mqpt:+$('cfg-mqpt').value,mqus:$('cfg-mqus').value.trim(),mqto:+$('cfg-mqto').value,hapfx:$('cfg-hapfx').value.trim(),mqts:$('cfg-mqts').checked?1:0,mqinsec:$('cfg-mqinsec').checked?1:0};
+  if($('cfg-mqpw').value.length>0)p.mqpw=$('cfg-mqpw').value;
+  savePatch(p,'MQTT settings saved');$('cfg-mqpw').value='';
+}
+async function saveHttpsCfg(){
+  const htps=$('cfg-htps').checked?1:0;
+  const htpo=(htps&&$('cfg-htpo').checked)?1:0;
+  const btn=$('saveHttpsBtn');btn.disabled=true;
+  if(htps&&!lastTls.srvCert)toast('Enabling HTTPS & generating certificate...');
+  const ok=await savePatch({htps,htpo},htps?'HTTPS enabled on port 443':'HTTPS disabled (port 443 closed)');
+  btn.disabled=false;
+  if(ok){
+    if(!htps&&location.protocol==='https:'){
+      toast('Redirecting to HTTP...');setTimeout(()=>location.href='http://'+location.hostname+'/',800);
+    }else{
+      setTimeout(loadTlsInfo,500);
+    }
+  }
+}
+async function regenHttpsCert(){
+  if(!confirm('Generate a fresh self-signed ECDSA P-256 HTTPS certificate? Browsers will prompt to trust the new fingerprint.'))return;
+  const b=$('genCertBtn');b.disabled=true;b.textContent='Generating (~1s)...';
+  try{
+    await api('/api/tls/regen','POST',{});
+    toast('Certificate generated & saved to LittleFS');
+    await loadTlsInfo();
+  }catch(e){toast('Cert generation failed: '+e.message,true);}
+  b.disabled=false;b.textContent='Generate / Regenerate Certificate';
+}
+async function uploadCaCert(){
+  const inp=$('caFile');if(!inp.files||!inp.files.length){toast('Select a .pem CA certificate first',true);return;}
+  const f=inp.files[0];if(f.size===0||f.size>6000){toast('CA PEM must be 1 - 6000 bytes',true);return;}
+  try{
+    const txt=await f.text();
+    const h={'Content-Type':'application/x-pem-file'};if(authToken)h['X-Auth-Token']=authToken;
+    const r=await fetch('/api/tls/ca',{method:'POST',headers:h,body:txt});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok||!j.ok)throw new Error(j.error||('HTTP '+r.status));
+    toast('CA certificate uploaded (/ca.pem)');inp.value='';await loadTlsInfo();
+  }catch(e){toast('CA upload failed: '+e.message,true);}
+}
+async function clearCaCert(){
+  if(!confirm('Remove saved broker CA certificate (/ca.pem)?'))return;
+  try{
+    const h={'Content-Type':'application/x-pem-file'};if(authToken)h['X-Auth-Token']=authToken;
+    const r=await fetch('/api/tls/ca',{method:'POST',headers:h,body:''});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    toast('CA certificate cleared');await loadTlsInfo();
+  }catch(e){toast('Clear CA failed: '+e.message,true);}
+}
+function saveIpCfg(){
+  const ipm=+$('cfg-ipm').value;
+  const p=ipm===1?{ipm,sip:$('cfg-sip').value.trim(),smask:$('cfg-smask').value.trim(),sgw:$('cfg-sgw').value.trim(),sdns:$('cfg-sdns').value.trim()}:{ipm:0};
+  savePatch(p,'Network settings saved (rebooting if IP changed)');
+}
+function exportCfg(){
+  const keys=['nme','rdt','mtt','rlt','rlp','srr','srt','smode','aev','aot','ans','ane','tzo','ntp','mqtt','ha','hapfx','mqhost','mqpt','mqus','mqto','ipm','sip','smask','sgw','sdns','leds','ledb','mqts','mqinsec','htps','htpo'];
+  const out={};keys.forEach(k=>{if(curCfg[k]!==undefined)out[k]=curCfg[k];});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'}));
+  a.download=(curCfg.nme||'garadget').replace(/[^a-z0-9_-]/gi,'_')+'-config.json';
+  a.click();toast('Config backup exported');
+}
+async function importCfg(){
+  const inp=$('cfgImportFile');if(!inp.files||!inp.files.length){toast('Select a .json backup file first',true);return;}
+  try{
+    const parsed=JSON.parse(await inp.files[0].text());
+    if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Invalid JSON');
+    const allow=new Set(['nme','rdt','mtt','rlt','rlp','srr','srt','smode','aev','aot','ans','ane','tzo','ntp','mqtt','ha','hapfx','mqhost','mqpt','mqus','mqpw','mqto','ipm','sip','smask','sgw','sdns','leds','ledb','mqts','mqinsec','htps','htpo']);
+    const patch={};for(const[k,v]of Object.entries(parsed))if(allow.has(k))patch[k]=v;
+    if(!Object.keys(patch).length){toast('No recognized settings in file',true);return;}
+    if(!confirm('Apply '+Object.keys(patch).length+' settings from backup?'))return;
+    await savePatch(patch,'Config restored');inp.value='';
+  }catch(e){toast('Import failed: '+e.message,true);}
+}
 async function saveAdminPass(){
   const pw=$('cfg-apass').value,pw2=$('cfg-apass2').value;
-  if(!/^[\x20-\x7E]{8,31}$/.test(pw)){toast('Password must be 8–31 printable ASCII characters',true);return;}
+  if(!/^[\x20-\x7E]{8,31}$/.test(pw)){toast('Password must be 8-31 printable ASCII characters',true);return;}
   if(pw!==pw2){toast('Passwords do not match',true);return;}
   try{
     await api('/api/config','POST',{apass:pw});
     authToken=pw;sessionStorage.setItem('g_auth',pw);
     $('cfg-apass').value='';$('cfg-apass2').value='';
-    toast('Admin password updated');
-    await loadConfig();
+    toast('Admin password updated');await loadConfig();
   }catch(e){toast('Failed to update password',true);}
 }
-
 async function sysAction(action){
   try{await api('/api/system','POST',{action});toast('Executed: '+action);if(action==='scan')setTimeout(pollStatus,250);}
   catch(e){toast('Action failed',true);}
 }
-
 async function uploadOta(){
-  const inp=$('otaFile');
-  if(!inp.files||!inp.files.length){toast('Select a .bin file first',true);return;}
+  const inp=$('otaFile');if(!inp.files||!inp.files.length){toast('Select a .bin file first',true);return;}
   const file=inp.files[0];
   if(file.size<320||file.size>655424){toast('Invalid file size (must be 320 B - 640 KB)',true);return;}
   if(!confirm('Upload and flash '+file.name+' ('+Math.round(file.size/1024)+' KB)? Device will reboot and swap firmware.'))return;
 
   const btn=$('otaBtn');btn.disabled=true;otaBusy=true;
-  $('otaProgWrap').style.display='block';
-  $('otaStage').textContent='Validating OTA header...';
-  $('otaPct').textContent='0%';
-  $('otaBar').style.width='0%';
+  $('otaProgWrap').style.display='block';$('otaStage').textContent='Validating OTA header...';
+  $('otaPct').textContent='0%';$('otaBar').style.width='0%';
 
-  const hdrs={'Content-Type':'application/octet-stream'};
-  if(authToken)hdrs['X-Auth-Token']=authToken;
-
+  const hdrs={'Content-Type':'application/octet-stream'};if(authToken)hdrs['X-Auth-Token']=authToken;
   const postBin=async(path,buf)=>{
     const r=await fetch(path,{method:'POST',headers:hdrs,body:buf});
     if(r.status===428){$('setupModal').style.display='flex';throw new Error('Password setup required');}
@@ -755,25 +932,17 @@ async function uploadOta(){
     if(!r.ok||!j.ok)throw new Error(j.error||('HTTP '+r.status));
     return j;
   };
-
   try{
-    const buf=await file.arrayBuffer();
-    const total=buf.byteLength-64;
+    const buf=await file.arrayBuffer(),total=buf.byteLength-64;
     await postBin('/api/ota/begin',buf.slice(0,64));
-
-    const chunkSz=2560;
-    $('otaStage').textContent='Streaming to SPI2 staging flash...';
+    const chunkSz=2560;$('otaStage').textContent='Streaming to SPI2 staging flash...';
     for(let off=0;off<total;off+=chunkSz){
       const end=Math.min(off+chunkSz,total);
       await postBin('/api/ota/chunk',buf.slice(64+off,64+end));
-      const p=Math.round((end/total)*100);
-      $('otaPct').textContent=p+'%';
-      $('otaBar').style.width=p+'%';
+      const p=Math.round((end/total)*100);$('otaPct').textContent=p+'%';$('otaBar').style.width=p+'%';
     }
-
     $('otaStage').textContent='Verifying SHA-256 read-back & arming swap...';
     await postBin('/api/ota/finish',new Uint8Array(0));
-
     $('otaStage').textContent='Swapping firmware & rebooting... waiting for device';
     $('otaPct').textContent='100%';$('otaBar').style.width='100%';
     toast('Upload verified! Rebooting to apply firmware...');
@@ -784,8 +953,7 @@ async function uploadOta(){
       catch(e){if(tries>45){clearInterval(wait);otaBusy=false;btn.disabled=false;$('otaStage').textContent='Reload page manually once LED stabilizes';}}
     },2000);
   }catch(e){
-    otaBusy=false;btn.disabled=false;
-    $('otaStage').textContent='Update failed: '+(e.message||'network error');
+    otaBusy=false;btn.disabled=false;$('otaStage').textContent='Update failed: '+(e.message||'network error');
     toast('OTA failed: '+(e.message||'network error'),true);
   }
 }

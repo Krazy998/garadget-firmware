@@ -433,12 +433,14 @@ bool handle_client(HttpConn& conn, bool isHttps) {
         return false;
     }
 
-    /* Optional HTTPS-only redirect on port 80 when htpo flag is enabled */
+    /* Optional HTTPS-only redirect on port 80 when both htps and htpo flags are enabled */
     if (!isHttps && tls_is_ready()) {
         xSemaphoreTakeRecursive(g_ctx.appMutex, portMAX_DELAY);
-        const bool httpsOnly = (g_ctx.config->data().tlsFlags & garadget::DeviceConfig::kTlsFlagHttpsOnly) != 0;
+        const uint8_t tf = g_ctx.config->data().tlsFlags;
         xSemaphoreGiveRecursive(g_ctx.appMutex);
-        if (httpsOnly) {
+        const bool httpsEn   = (tf & garadget::DeviceConfig::kTlsFlagHttpsEnable) != 0;
+        const bool httpsOnly = (tf & garadget::DeviceConfig::kTlsFlagHttpsOnly) != 0;
+        if (httpsEn && httpsOnly) {
             conn.keepAlive = false;
             send_https_redirect(conn, reqBuf, hdrLen, path);
             return false;
@@ -460,9 +462,13 @@ bool handle_client(HttpConn& conn, bool isHttps) {
     }
 
     /* Serve gzipped Web UI dashboard without auth (JS handles 401/428 modals cleanly) */
-    if (std::strcmp(method, "GET") == 0 &&
+    if ((std::strcmp(method, "GET") == 0 || std::strcmp(method, "HEAD") == 0) &&
         (std::strcmp(path, "/") == 0 || std::strcmp(path, "/index.html") == 0)) {
-        send_gzip_html(conn, garadget::kWebUiIndexGz, garadget::kWebUiIndexGzLen);
+        if (std::strcmp(method, "HEAD") == 0) {
+            send_text_response(conn, 200, "OK", "text/html; charset=utf-8", nullptr, 0);
+        } else {
+            send_gzip_html(conn, garadget::kWebUiIndexGz, garadget::kWebUiIndexGzLen);
+        }
         return conn.keepAlive;
     }
 
@@ -802,9 +808,14 @@ bool handle_client(HttpConn& conn, bool isHttps) {
     if (std::strcmp(method, "GET") == 0 && std::strcmp(path, "/api/tls") == 0) {
         TlsInfo ti{};
         tls_get_info(&ti);
+        xSemaphoreTakeRecursive(g_ctx.appMutex, portMAX_DELAY);
+        const uint8_t tf = g_ctx.config->data().tlsFlags;
+        xSemaphoreGiveRecursive(g_ctx.appMutex);
         garadget::JsonWriter w(g_resp_buf, sizeof(g_resp_buf));
         w.beginObject();
         w.keyBool("ready", ti.ready);
+        w.keyBool("httpsEnabled", (tf & garadget::DeviceConfig::kTlsFlagHttpsEnable) != 0);
+        w.keyBool("httpsOnly", (tf & garadget::DeviceConfig::kTlsFlagHttpsOnly) != 0);
         w.keyBool("srvCert", ti.serverCertLoaded);
         w.keyBool("caCert", ti.caCertLoaded);
         w.keyString("fp", ti.certFingerprint);
@@ -912,6 +923,10 @@ bool handle_client(HttpConn& conn, bool isHttps) {
         char mqttTcp[80];
         mqtt_tcp_last_status(mqttTcp, sizeof(mqttTcp));
         const uint8_t mqttAck = g_ctx.mqtt ? g_ctx.mqtt->lastConnAck() : 0u;
+        char rstStr[40];
+        p1_reset_reason_str(rstStr, sizeof(rstStr));
+        garadget_ota_ctrl_t otaCtrl{};
+        const bool hasOtaCtrl = ota_read_ctrl(&otaCtrl);
 
         garadget::JsonWriter w(g_resp_buf, sizeof(g_resp_buf));
         w.beginObject();
@@ -927,6 +942,8 @@ bool handle_client(HttpConn& conn, bool isHttps) {
         w.keyInt("rssi", ns.rssi);
         w.keyString("mqttTcp", mqttTcp);
         w.keyUInt("mqttAck", mqttAck);
+        w.keyString("reset", rstStr);
+        w.keyString("ota", hasOtaCtrl ? ota_state_str(otaCtrl.state) : "idle");
         w.keyArray("tasks");
         for (UBaseType_t i = 0; i < count; ++i) {
             const uint32_t pm = static_cast<uint32_t>(
@@ -1159,9 +1176,29 @@ void http_server_task(void* arg) {
         if (listenHttp < 0) {
             listenHttp = bind_listen_socket(80);
         }
-        if (listenHttps < 0 && tls_is_ready()) {
-            listenHttps = bind_listen_socket(443);
+
+        /* Opt-in HTTPS listener lifecycle: dynamically open/close port 443 without rebooting */
+        xSemaphoreTakeRecursive(g_ctx.appMutex, portMAX_DELAY);
+        const bool wantHttps = ((g_ctx.config->data().tlsFlags & garadget::DeviceConfig::kTlsFlagHttpsEnable) != 0) &&
+                               !net_is_softap();
+        xSemaphoreGiveRecursive(g_ctx.appMutex);
+
+        if (wantHttps) {
+            if (!tls_is_ready()) {
+                tls_ensure_server_cert();
+            }
+            if (listenHttps < 0 && tls_is_ready()) {
+                listenHttps = bind_listen_socket(443);
+            }
+        } else if (listenHttps >= 0) {
+            for (int i = 0; i < kHttpsSlots; ++i) {
+                close_https_slot(slots[i]);
+            }
+            lwip_close(listenHttps);
+            listenHttps = -1;
+            tls_unload_server_cert();
         }
+
         if (listenHttp < 0 && listenHttps < 0) {
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;

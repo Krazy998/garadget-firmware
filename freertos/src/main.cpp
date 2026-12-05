@@ -416,10 +416,12 @@ void print_info() {
         ns.ssid[0] ? ns.ssid : "-",
         ns.ip,
         ns.mac,
-        ns.apMode ? "http" : "https",
+        ns.apMode ? "http" : ((g_cfg_mgr.data().tlsFlags & garadget::DeviceConfig::kTlsFlagHttpsEnable) ? "https" : "http"),
         ns.ip,
         g_cfg_mgr.hasAdminPassword() ? "set" : "UNSET (use 'set apass <8+>')",
-        ti.serverCertLoaded ? "ready" : "off",
+        (g_cfg_mgr.data().tlsFlags & garadget::DeviceConfig::kTlsFlagHttpsEnable)
+            ? (ti.serverCertLoaded ? "ON" : "init")
+            : "OFF",
         ti.caCertLoaded ? "loaded" : "none",
         g_mqtt.isConnected() ? "CONNECTED" : (g_cfg_mgr.data().mqttEnabled ? "connecting" : "disabled"),
         static_cast<unsigned long>(now_ms()),
@@ -728,14 +730,15 @@ void handle_command(const char* cmd) {
         APP_UNLOCK();
         char buf[512];
         std::snprintf(buf, sizeof(buf),
-                      "mbedTLS 3.6  : %s (HTTPS cert=%s, CA /ca.pem=%s)\r\n"
+                      "mbedTLS 3.6  : %s (HTTPS=%s cert=%s, CA /ca.pem=%s)\r\n"
                       "Flags        : MQTTS=%s (skip-verify=%s) | HTTPS-only=%s\r\n"
                       "Cert Subject : %s\r\n"
                       "SHA-256 FP   : %s\r\n"
                       "Last HTTPS   : %s / %s (hs=%lu ms)\r\n"
                       "Last MQTTS   : %s / %s\r\n",
                       ti.ready ? "READY" : "OFF",
-                      ti.serverCertLoaded ? "loaded" : "missing",
+                      (tf & garadget::DeviceConfig::kTlsFlagHttpsEnable) ? "ON" : "OFF",
+                      ti.serverCertLoaded ? "loaded" : "none",
                       ti.caCertLoaded ? "loaded" : "none",
                       (tf & garadget::DeviceConfig::kTlsFlagMqtt) ? "ON" : "OFF",
                       (tf & garadget::DeviceConfig::kTlsFlagMqttInsecure) ? "ON" : "OFF",
@@ -1195,8 +1198,11 @@ void mqtt_task(void* arg) {
     vTaskDelay(pdMS_TO_TICKS(800));
 
     g_wifi_mgr.cacheSystemInfo();
-    /* Initialize mbedTLS 3.6 + PSA Crypto + load/auto-generate ECDSA P-256 HTTPS cert */
-    garadget_rtos::tls_init();
+    APP_LOCK();
+    const bool httpsEnabled = (g_cfg_mgr.data().tlsFlags & garadget::DeviceConfig::kTlsFlagHttpsEnable) != 0;
+    APP_UNLOCK();
+    /* Initialize mbedTLS 3.6 + PSA Crypto + MQTTS (and HTTPS cert only when opt-in htps is ON) */
+    garadget_rtos::tls_init(httpsEnabled);
     APP_LOCK();
     {
         const auto& cfg = g_cfg_mgr.data();

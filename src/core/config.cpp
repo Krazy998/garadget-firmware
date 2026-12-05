@@ -509,14 +509,20 @@ int ConfigManager::setParam(const char* key, const char* value, ConfigScope scop
         return 1;
     }
 
-    if (std::strcmp(key, "mqts") == 0 || std::strcmp(key, "mqinsec") == 0 || std::strcmp(key, "htpo") == 0) {
+    if (std::strcmp(key, "mqts") == 0 || std::strcmp(key, "mqinsec") == 0 ||
+        std::strcmp(key, "htpo") == 0 || std::strcmp(key, "htps") == 0) {
         if (!allowFull) return -1;
         if (!parseIntStrict(value, num) || (num != 0 && num != 1)) return -1;
-        const uint8_t bit = (std::strcmp(key, "mqts") == 0) ? DeviceConfig::kTlsFlagMqtt
+        const uint8_t bit = (std::strcmp(key, "mqts") == 0)    ? DeviceConfig::kTlsFlagMqtt
                           : (std::strcmp(key, "mqinsec") == 0) ? DeviceConfig::kTlsFlagMqttInsecure
+                          : (std::strcmp(key, "htps") == 0)    ? DeviceConfig::kTlsFlagHttpsEnable
                           : DeviceConfig::kTlsFlagHttpsOnly;
-        const uint8_t next = num ? static_cast<uint8_t>(cfg_.tlsFlags | bit)
-                                 : static_cast<uint8_t>(cfg_.tlsFlags & ~bit);
+        uint8_t next = num ? static_cast<uint8_t>(cfg_.tlsFlags | bit)
+                           : static_cast<uint8_t>(cfg_.tlsFlags & ~bit);
+        /* Disabling HTTPS also clears HTTP->HTTPS redirect so user is never locked out */
+        if (bit == DeviceConfig::kTlsFlagHttpsEnable && num == 0) {
+            next = static_cast<uint8_t>(next & ~DeviceConfig::kTlsFlagHttpsOnly);
+        }
         if (cfg_.tlsFlags == next) return 0;
         cfg_.tlsFlags = next;
         return 1;
@@ -674,6 +680,7 @@ bool ConfigManager::toJson(char* out, size_t outCap,
     w.keyUInt("ledb", cfg_.ledBrightness);
     w.keyUInt("mqts", (cfg_.tlsFlags & DeviceConfig::kTlsFlagMqtt) ? 1u : 0u);
     w.keyUInt("mqinsec", (cfg_.tlsFlags & DeviceConfig::kTlsFlagMqttInsecure) ? 1u : 0u);
+    w.keyUInt("htps", (cfg_.tlsFlags & DeviceConfig::kTlsFlagHttpsEnable) ? 1u : 0u);
     w.keyUInt("htpo", (cfg_.tlsFlags & DeviceConfig::kTlsFlagHttpsOnly) ? 1u : 0u);
     w.endObject();
     return !w.truncated();

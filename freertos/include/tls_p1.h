@@ -25,10 +25,15 @@ struct TlsInfo {
     char lastMqttsCipher[48];
 };
 
-/* Initialize mbedTLS 3.6 + PSA Crypto + Hardware TRNG, load or auto-generate
- * ECDSA P-256 self-signed HTTPS cert/key in LittleFS, and load optional /ca.pem. */
-bool tls_init();
+/* Initialize mbedTLS 3.6 + PSA Crypto + Hardware TRNG, optional /ca.pem, and
+ * (only when enableHttps is true) load or auto-generate the ECDSA P-256 HTTPS cert/key. */
+bool tls_init(bool enableHttps);
 bool tls_is_ready();
+
+/* Ensure HTTPS server cert/key is loaded in RAM (loads from LittleFS or generates if absent). */
+bool tls_ensure_server_cert();
+/* Free HTTPS server cert/key from RAM when HTTPS server is disabled (keeps LittleFS files). */
+void tls_unload_server_cert();
 
 /* Regenerate fresh ECDSA P-256 self-signed HTTPS cert & key in LittleFS. */
 bool tls_regenerate_server_cert();

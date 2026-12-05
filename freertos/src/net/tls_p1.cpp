@@ -324,7 +324,7 @@ void apply_common_ssl_config(mbedtls_ssl_config* conf, const int* suites) {
 
 }  // namespace
 
-bool tls_init() {
+bool tls_init(bool enableHttps) {
     if (g_tls_ready) {
         return true;
     }
@@ -394,10 +394,12 @@ bool tls_init() {
     mbedtls_ssl_conf_authmode(&g_cli_conf_insecure, MBEDTLS_SSL_VERIFY_NONE);
     mbedtls_ssl_conf_read_timeout(&g_cli_conf_insecure, 3500);
 
-    /* Load or auto-generate ECDSA P-256 HTTPS server cert */
-    if (!load_server_cert_locked()) {
-        if (generate_and_save_self_signed_cert()) {
-            load_server_cert_locked();
+    /* Only load/auto-generate HTTPS server cert if opt-in HTTPS is enabled */
+    if (enableHttps) {
+        if (!load_server_cert_locked()) {
+            if (generate_and_save_self_signed_cert()) {
+                load_server_cert_locked();
+            }
         }
     }
 
@@ -413,6 +415,41 @@ bool tls_init() {
 
 bool tls_is_ready() {
     return g_tls_ready && g_srv_loaded;
+}
+
+bool tls_ensure_server_cert() {
+    if (!g_tls_ready) {
+        return false;
+    }
+    if (g_srv_loaded) {
+        return true;
+    }
+    tls_handshake_lock();
+    bool ok = load_server_cert_locked();
+    if (!ok) {
+        if (generate_and_save_self_signed_cert()) {
+            ok = load_server_cert_locked();
+        }
+    }
+    g_info.serverCertLoaded = g_srv_loaded;
+    tls_handshake_unlock();
+    return ok;
+}
+
+void tls_unload_server_cert() {
+    if (!g_tls_ready || !g_srv_loaded) {
+        return;
+    }
+    tls_handshake_lock();
+    mbedtls_x509_crt_free(&g_srv_crt);
+    mbedtls_pk_free(&g_srv_key);
+    mbedtls_x509_crt_init(&g_srv_crt);
+    mbedtls_pk_init(&g_srv_key);
+    g_srv_loaded = false;
+    g_info.serverCertLoaded = false;
+    g_info.certFingerprint[0] = '\0';
+    g_info.certSubject[0] = '\0';
+    tls_handshake_unlock();
 }
 
 bool tls_regenerate_server_cert() {
