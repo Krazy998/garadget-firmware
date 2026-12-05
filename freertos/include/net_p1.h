@@ -65,5 +65,6 @@ int32_t  net_cached_rssi();
 void net_get_status(NetStatus* out);
 void mqtt_tcp_last_status(char* out, size_t outCap);
 void mqtt_set_io_yield_hooks(void (*pre_block)(), void (*post_block)());
+void mqtt_set_tls_options(bool enabled, bool insecure, const char* sniHost);
 
 }  // namespace garadget_rtos

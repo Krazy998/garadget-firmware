@@ -62,7 +62,13 @@ struct DeviceConfig {
     // Status RGB LED dimming & Stealth Mode (added in schema v4, reusing former ipPad bytes)
     uint8_t ledStealth;              // leds: 0 = normal, 1 = stealth (LED off)
     uint8_t ledBrightness;           // ledb: 0..100 % brightness when not in stealth mode
-    uint8_t ledPad;
+
+    // TLS / HTTPS / MQTTS flags (reuses former 0-initialized ledPad byte -> 100% v4 binary compatible)
+    static constexpr uint8_t kTlsFlagMqtt         = 1u << 0; // mqts: MQTTS (TLS) enabled
+    static constexpr uint8_t kTlsFlagMqttInsecure = 1u << 1; // mqinsec: allow self-signed broker (skip CA verify)
+    static constexpr uint8_t kTlsFlagHttpsOnly    = 1u << 2; // htpo: redirect HTTP port 80 -> HTTPS port 443
+    static constexpr uint8_t kTlsFlagMask         = 0x07u;
+    uint8_t tlsFlags;
 
     uint32_t crc32;
 };

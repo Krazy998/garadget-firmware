@@ -29,6 +29,9 @@ LITTLEFS_COMMIT="6cb4e86540eca0d9ba62500a298385c9d863c8be"
 LWIP_TAG="STABLE-2_2_1_RELEASE"
 LWIP_COMMIT="77dcd25a72509eb83f72b033d219b1d40cd8eb95"
 
+MBEDTLS_TAG="v3.6.8"
+MBEDTLS_COMMIT="82e69999f91126589a28b70dd75b69fbcabe2711"
+
 TMP_DIRS=()
 cleanup() {
     for d in "${TMP_DIRS[@]:-}"; do
@@ -80,6 +83,7 @@ clone_pinned "stm32f2xx-hal-driver" "https://github.com/STMicroelectronics/stm32
 clone_pinned "tinyusb"             "https://github.com/hathach/tinyusb.git"                       "${TINYUSB_TAG}"    "${TINYUSB_COMMIT}"
 clone_pinned "littlefs"            "https://github.com/littlefs-project/littlefs.git"             "${LITTLEFS_TAG}"   "${LITTLEFS_COMMIT}"
 clone_pinned "lwip"                "https://github.com/lwip-tcpip/lwip.git"                       "${LWIP_TAG}"       "${LWIP_COMMIT}"
+clone_pinned "mbedtls"             "https://github.com/Mbed-TLS/mbedtls.git"                      "${MBEDTLS_TAG}"    "${MBEDTLS_COMMIT}"
 
 echo ""
 echo "==> FreeRTOS dependencies ready in ${DEPS_DIR}"

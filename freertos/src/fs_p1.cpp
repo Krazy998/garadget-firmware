@@ -262,4 +262,79 @@ bool fs_wifi_clear() {
     return (err == LFS_ERR_OK || err == LFS_ERR_NOENT);
 }
 
+bool fs_file_exists(const char* path) {
+    if (!g_mounted || !path || path[0] == '\0') {
+        return false;
+    }
+    FsLock lock;
+    lfs_info info;
+    return lfs_stat(&g_lfs, path, &info) == LFS_ERR_OK && info.type == LFS_TYPE_REG;
+}
+
+bool fs_read_file(const char* path, void* dst, size_t dstCap, size_t* outLen) {
+    if (outLen) *outLen = 0;
+    if (!g_mounted || !path || !dst || dstCap == 0) {
+        return false;
+    }
+    FsLock lock;
+    lfs_file_t file;
+    struct lfs_file_config fcfg = {};
+    fcfg.buffer = g_lfs_file_buf;
+
+    if (lfs_file_opencfg(&g_lfs, &file, path, LFS_O_RDONLY, &fcfg) != LFS_ERR_OK) {
+        return false;
+    }
+    const lfs_soff_t fsize = lfs_file_size(&g_lfs, &file);
+    if (fsize < 0 || static_cast<size_t>(fsize) > dstCap) {
+        lfs_file_close(&g_lfs, &file);
+        return false;
+    }
+    const lfs_ssize_t n = (fsize > 0) ? lfs_file_read(&g_lfs, &file, dst, static_cast<lfs_size_t>(fsize)) : 0;
+    lfs_file_close(&g_lfs, &file);
+    if (n != fsize) {
+        return false;
+    }
+    if (outLen) *outLen = static_cast<size_t>(n);
+    return true;
+}
+
+bool fs_write_file(const char* path, const void* src, size_t len) {
+    if (!g_mounted || !path || path[0] == '\0' || (!src && len > 0)) {
+        return false;
+    }
+    char tmpPath[72];
+    const size_t plen = std::strlen(path);
+    if (plen + 5 >= sizeof(tmpPath)) {
+        return false;
+    }
+    std::memcpy(tmpPath, path, plen);
+    std::memcpy(tmpPath + plen, ".tmp", 5);
+
+    FsLock lock;
+    lfs_file_t file;
+    struct lfs_file_config fcfg = {};
+    fcfg.buffer = g_lfs_file_buf;
+
+    if (lfs_file_opencfg(&g_lfs, &file, tmpPath,
+                         LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC, &fcfg) != LFS_ERR_OK) {
+        return false;
+    }
+    const lfs_ssize_t wrote = (len > 0) ? lfs_file_write(&g_lfs, &file, src, static_cast<lfs_size_t>(len)) : 0;
+    const int closeErr = lfs_file_close(&g_lfs, &file);
+    if (wrote != static_cast<lfs_ssize_t>(len) || closeErr != LFS_ERR_OK) {
+        lfs_remove(&g_lfs, tmpPath);
+        return false;
+    }
+    return lfs_rename(&g_lfs, tmpPath, path) == LFS_ERR_OK;
+}
+
+bool fs_remove_file(const char* path) {
+    if (!g_mounted || !path || path[0] == '\0') {
+        return false;
+    }
+    FsLock lock;
+    const int err = lfs_remove(&g_lfs, path);
+    return (err == LFS_ERR_OK || err == LFS_ERR_NOENT);
+}
+
 }  // namespace garadget_rtos

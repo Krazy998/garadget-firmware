@@ -1108,6 +1108,34 @@ void testHttpRequestParser() {
     const char* badCl = "POST /api/command HTTP/1.1\r\nContent-Length: -5\r\n\r\n";
     feedAll(p, badCl, std::strlen(badCl));
     assert(p.finish() == HttpRequestParser::Status::BadRequest);
+
+    // 8. POST /api/tls/ca streams PEM body without hitting 1280B JSON limit & enforces PEM Content-Type
+    const char* caReq =
+        "POST /api/tls/ca HTTP/1.1\r\n"
+        "Host: 192.168.1.50\r\n"
+        "Origin: https://192.168.1.50\r\n"
+        "Content-Type: application/x-pem-file\r\n"
+        "Content-Length: 2400\r\n\r\n"
+        "-----BEGIN CERTIFICATE-----";
+    size_t caConsumed = feedAll(p, caReq, std::strlen(caReq));
+    assert(p.finish() == HttpRequestParser::Status::Ready);
+    assert(p.isOtaStream());
+    assert(p.contentLength() == 2400u);
+    assert(caConsumed == p.headerLen());
+    assert(verifyCsrfProtection(p.rawHeaders(), p.headerLen(), "POST", "/api/tls/ca"));
+
+    // 9. TLS config flags (mqts, mqinsec, htpo) require Full scope and round-trip via JSON
+    ConfigManager tlsCfg;
+    tlsCfg.resetDefaults();
+    assert(tlsCfg.setParam("mqts", "1", ConfigScope::Operational) == -1);
+    assert(tlsCfg.setParam("mqinsec", "1", ConfigScope::Operational) == -1);
+    assert(tlsCfg.setParam("htpo", "1", ConfigScope::Operational) == -1);
+    assert(tlsCfg.setParam("mqts", "1", ConfigScope::Full) == 1);
+    assert(tlsCfg.setParam("mqinsec", "1", ConfigScope::Full) == 1);
+    assert(tlsCfg.setParam("htpo", "1", ConfigScope::Full) == 1);
+    assert(tlsCfg.setParam("mqts", "2", ConfigScope::Full) == -1);
+    assert(tlsCfg.data().tlsFlags == DeviceConfig::kTlsFlagMask);
+    assert(tlsCfg.validate());
 }
 
 } // namespace

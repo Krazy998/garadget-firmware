@@ -39,7 +39,7 @@
 
 /* Memory pools (carefully sized for 128 KB SRAM) */
 #define MEM_ALIGNMENT                   4
-#define MEM_SIZE                        (10 * 1024)
+#define MEM_SIZE                        (8 * 1024)
 
 #define MEMP_NUM_PBUF                   12
 #define MEMP_NUM_UDP_PCB                6
@@ -50,7 +50,7 @@
 #define MEMP_NUM_NETCONN                8
 #define MEMP_NUM_SYS_TIMEOUT            12
 
-#define PBUF_POOL_SIZE                  8
+#define PBUF_POOL_SIZE                  6
 #define PBUF_POOL_BUFSIZE               1536
 
 /* TCP tuning */

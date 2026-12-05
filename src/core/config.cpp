@@ -62,7 +62,7 @@ void ConfigManager::resetDefaults() {
     cfg_.staticDns[0] = 0; cfg_.staticDns[1] = 0; cfg_.staticDns[2] = 0; cfg_.staticDns[3] = 0;
     cfg_.ledStealth = 0;
     cfg_.ledBrightness = 100;
-    cfg_.ledPad = 0;
+    cfg_.tlsFlags = 0;
 
     tz_.setConfig(cfg_.timeZone);
     cfg_.crc32 = calcConfigCrc();
@@ -100,7 +100,7 @@ bool ConfigManager::load(ConfigStorage& storage) {
         std::memset(loaded.staticDns, 0, sizeof(loaded.staticDns));
         loaded.ledStealth = 0;
         loaded.ledBrightness = 100;
-        loaded.ledPad = 0;
+        loaded.tlsFlags = 0;
     } else if (loaded.schemaVersion == 3) {
         // Seamless v3 -> v4 migration: same struct layout, v3 CRC covers identical bytes before crc32
         uint32_t expectedV3Crc = computeCrc32(&loaded, offsetof(DeviceConfig, crc32));
@@ -111,7 +111,7 @@ bool ConfigManager::load(ConfigStorage& storage) {
         loaded.schemaVersion = DeviceConfig::kSchemaVersion;
         loaded.ledStealth = 0;
         loaded.ledBrightness = 100;
-        loaded.ledPad = 0;
+        loaded.tlsFlags = 0;
     } else if (loaded.schemaVersion == DeviceConfig::kSchemaVersion) {
         uint32_t expectedCrc = computeCrc32(&loaded, offsetof(DeviceConfig, crc32));
         if (loaded.crc32 != expectedCrc) {
@@ -171,6 +171,7 @@ bool ConfigManager::validate() const {
         }
     }
     if (cfg_.ledStealth > 1 || cfg_.ledBrightness > 100) return false;
+    if ((cfg_.tlsFlags & ~DeviceConfig::kTlsFlagMask) != 0) return false;
     for (size_t i = 0; cfg_.timeZone[i] != '\0'; ++i) {
         unsigned char c = static_cast<unsigned char>(cfg_.timeZone[i]);
         if (c < 0x20 || c > 0x7E) return false;
@@ -508,6 +509,19 @@ int ConfigManager::setParam(const char* key, const char* value, ConfigScope scop
         return 1;
     }
 
+    if (std::strcmp(key, "mqts") == 0 || std::strcmp(key, "mqinsec") == 0 || std::strcmp(key, "htpo") == 0) {
+        if (!allowFull) return -1;
+        if (!parseIntStrict(value, num) || (num != 0 && num != 1)) return -1;
+        const uint8_t bit = (std::strcmp(key, "mqts") == 0) ? DeviceConfig::kTlsFlagMqtt
+                          : (std::strcmp(key, "mqinsec") == 0) ? DeviceConfig::kTlsFlagMqttInsecure
+                          : DeviceConfig::kTlsFlagHttpsOnly;
+        const uint8_t next = num ? static_cast<uint8_t>(cfg_.tlsFlags | bit)
+                                 : static_cast<uint8_t>(cfg_.tlsFlags & ~bit);
+        if (cfg_.tlsFlags == next) return 0;
+        cfg_.tlsFlags = next;
+        return 1;
+    }
+
     return -1;
 }
 
@@ -658,6 +672,9 @@ bool ConfigManager::toJson(char* out, size_t outCap,
     fmtIp(cfg_.staticDns, ipBuf);  w.keyString("sdns", ipBuf);
     w.keyUInt("leds", cfg_.ledStealth);
     w.keyUInt("ledb", cfg_.ledBrightness);
+    w.keyUInt("mqts", (cfg_.tlsFlags & DeviceConfig::kTlsFlagMqtt) ? 1u : 0u);
+    w.keyUInt("mqinsec", (cfg_.tlsFlags & DeviceConfig::kTlsFlagMqttInsecure) ? 1u : 0u);
+    w.keyUInt("htpo", (cfg_.tlsFlags & DeviceConfig::kTlsFlagHttpsOnly) ? 1u : 0u);
     w.endObject();
     return !w.truncated();
 }

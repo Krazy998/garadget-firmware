@@ -2,6 +2,7 @@
 #include "fs_p1.h"
 #include "net_p1.h"
 #include "p1_board.h"
+#include "tls_p1.h"
 
 #include "core/http_request.h"
 #include "core/http_security.h"
@@ -12,6 +13,7 @@
 #include "version.h"
 
 #include "lwip/sockets.h"
+#include "mbedtls/ssl.h"
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -29,26 +31,67 @@ WebServerContext g_ctx{};
 
 TaskHandle_t g_http_task = nullptr;
 StaticTask_t g_http_tcb;
-StackType_t  g_http_stack[768];
+StackType_t  g_http_stack[1152]; /* 4608 B for safe mbedTLS 3.6 ECDSA/X25519 handshakes */
 
 /* Off-stack request/response buffers (single active connection serialized in http_task) */
 garadget::HttpRequestParser g_req_parser;
 garadget::MonotonicMillis   g_uptime_clock;
 char                        g_resp_buf[1600];
 
+struct HttpConn {
+    int                  sock      = -1;
+    mbedtls_ssl_context* ssl       = nullptr;
+    bool                 keepAlive = false;
+};
+
 uint32_t tick_ms() {
     return static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
 }
 
-bool send_all(int sock, const void* data, size_t len) {
+int conn_recv(HttpConn& conn, void* buf, size_t len) {
+    if (conn.ssl) {
+        for (;;) {
+            p1_iwdg_feed();
+            const int n = mbedtls_ssl_read(conn.ssl, static_cast<unsigned char*>(buf), len);
+            if (n == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
+                continue;
+            }
+            if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE) {
+                vTaskDelay(pdMS_TO_TICKS(2));
+                continue;
+            }
+            return n;
+        }
+    }
+    p1_iwdg_feed();
+    return lwip_recv(conn.sock, buf, len, 0);
+}
+
+bool send_all(HttpConn& conn, const void* data, size_t len) {
     const uint8_t* p = static_cast<const uint8_t*>(data);
     size_t sent = 0;
     const uint32_t start = tick_ms();
 
     while (sent < len) {
         p1_iwdg_feed();
-        const size_t chunk = ((len - sent) > 1024u) ? 1024u : (len - sent);
-        const int n = lwip_send(sock, p + sent, chunk, 0);
+        const size_t chunk = ((len - sent) > 4096u) ? 4096u : (len - sent);
+        if (conn.ssl) {
+            const int n = mbedtls_ssl_write(conn.ssl, p + sent, chunk);
+            if (n > 0) {
+                sent += static_cast<size_t>(n);
+                continue;
+            }
+            if (n == MBEDTLS_ERR_SSL_WANT_WRITE || n == MBEDTLS_ERR_SSL_WANT_READ) {
+                if ((tick_ms() - start) >= 3000u) {
+                    return false;
+                }
+                vTaskDelay(pdMS_TO_TICKS(5));
+                continue;
+            }
+            return false;
+        }
+        errno = 0;
+        const int n = lwip_send(conn.sock, p + sent, chunk, 0);
         if (n > 0) {
             sent += static_cast<size_t>(n);
             continue;
@@ -65,9 +108,9 @@ bool send_all(int sock, const void* data, size_t len) {
     return true;
 }
 
-void send_text_response(int sock, int code, const char* reason, const char* contentType,
+void send_text_response(HttpConn& conn, int code, const char* reason, const char* contentType,
                         const char* body, size_t bodyLen) {
-    char hdr[320];
+    char hdr[360];
     const int hlen = std::snprintf(
         hdr, sizeof(hdr),
         "HTTP/1.1 %d %s\r\n"
@@ -76,14 +119,47 @@ void send_text_response(int sock, int code, const char* reason, const char* cont
         "Cache-Control: no-store\r\n"
         "X-Content-Type-Options: nosniff\r\n"
         "X-Frame-Options: DENY\r\n"
-        "Connection: close\r\n\r\n",
-        code, reason, contentType, static_cast<unsigned>(bodyLen));
-    if (hlen > 0 && send_all(sock, hdr, static_cast<size_t>(hlen)) && body && bodyLen > 0) {
-        send_all(sock, body, bodyLen);
+        "Connection: %s\r\n"
+        "Keep-Alive: timeout=20\r\n\r\n",
+        code, reason, contentType, static_cast<unsigned>(bodyLen),
+        conn.keepAlive ? "keep-alive" : "close");
+    if (hlen > 0 && send_all(conn, hdr, static_cast<size_t>(hlen)) && body && bodyLen > 0) {
+        send_all(conn, body, bodyLen);
     }
 }
 
-void send_gzip_html(int sock, const uint8_t* data, size_t len) {
+void send_https_redirect(HttpConn& conn, const char* reqBuf, size_t hdrLen, const char* path) {
+    size_t hostLen = 0;
+    const char* host = garadget::findHttpHeaderValue(reqBuf, hdrLen, "host", &hostLen);
+    char hostClean[64] = {};
+    if (host && hostLen > 0) {
+        /* Strip any :80 port suffix */
+        size_t copyLen = 0;
+        while (copyLen < hostLen && copyLen + 1 < sizeof(hostClean) && host[copyLen] != ':') {
+            hostClean[copyLen] = host[copyLen];
+            ++copyLen;
+        }
+        hostClean[copyLen] = '\0';
+    }
+    if (hostClean[0] == '\0') {
+        NetStatus ns{};
+        net_get_status(&ns);
+        std::snprintf(hostClean, sizeof(hostClean), "%s", ns.ip);
+    }
+    char hdr[256];
+    const int hlen = std::snprintf(
+        hdr, sizeof(hdr),
+        "HTTP/1.1 301 Moved Permanently\r\n"
+        "Location: https://%s%s\r\n"
+        "Content-Length: 0\r\n"
+        "Connection: close\r\n\r\n",
+        hostClean, (path && path[0] == '/') ? path : "/");
+    if (hlen > 0) {
+        send_all(conn, hdr, static_cast<size_t>(hlen));
+    }
+}
+
+void send_gzip_html(HttpConn& conn, const uint8_t* data, size_t len) {
     char hdr[360];
     const int hlen = std::snprintf(
         hdr, sizeof(hdr),
@@ -94,10 +170,12 @@ void send_gzip_html(int sock, const uint8_t* data, size_t len) {
         "Cache-Control: no-cache\r\n"
         "X-Content-Type-Options: nosniff\r\n"
         "X-Frame-Options: DENY\r\n"
-        "Connection: close\r\n\r\n",
-        static_cast<unsigned>(len));
-    if (hlen > 0 && send_all(sock, hdr, static_cast<size_t>(hlen))) {
-        send_all(sock, data, len);
+        "Connection: %s\r\n"
+        "Keep-Alive: timeout=20\r\n\r\n",
+        static_cast<unsigned>(len),
+        conn.keepAlive ? "keep-alive" : "close");
+    if (hlen > 0 && send_all(conn, hdr, static_cast<size_t>(hlen))) {
+        send_all(conn, data, len);
     }
 }
 
@@ -131,82 +209,125 @@ void format_local_time(uint32_t utcSec, const garadget::Timezone& tz, char out[2
     std::snprintf(out, 24, "%04u-%02u-%02u %02u:%02u:%02u", yr, mon, day, hr, min, sec);
 }
 
-void handle_client(int sock) {
-    struct timeval tv{};
-    tv.tv_sec  = 2;
-    tv.tv_usec = 0;
-    lwip_setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    tv.tv_sec  = 3;
-    lwip_setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-
-    int nodelay = 1;
-    lwip_setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
-
+/* Returns true if the connection handled a clean request and may be kept alive. */
+bool handle_client(HttpConn& conn, bool isHttps) {
     g_req_parser.reset();
     uint8_t rxChunk[128];
-    const uint32_t deadline = tick_ms() + 2500u;
+    uint8_t leftover[128];
+    size_t  leftoverLen = 0;
+    const uint32_t deadline = tick_ms() + 1500u;
 
     while (g_req_parser.status() == garadget::HttpRequestParser::Status::Incomplete &&
            static_cast<int32_t>(deadline - tick_ms()) > 0) {
-        p1_iwdg_feed();
-        const int n = lwip_recv(sock, rxChunk, sizeof(rxChunk), 0);
+        const int n = conn_recv(conn, rxChunk, sizeof(rxChunk));
         if (n <= 0) {
             break;
         }
         for (int i = 0; i < n; ++i) {
             if (!g_req_parser.feedByte(rxChunk[i])) {
+                /* Preserve any streaming-upload body bytes that arrived in the same chunk */
+                if (g_req_parser.isOtaStream() && (i + 1) < n) {
+                    leftoverLen = static_cast<size_t>(n - (i + 1));
+                    std::memcpy(leftover, rxChunk + i + 1, leftoverLen);
+                }
                 break;
             }
         }
+    }
+
+    if (g_req_parser.rawLen() == 0) {
+        /* Clean peer close or speculative empty socket */
+        return false;
     }
 
     const auto parseStatus = g_req_parser.finish();
     if (parseStatus != garadget::HttpRequestParser::Status::Ready) {
+        conn.keepAlive = false;
         switch (parseStatus) {
             case garadget::HttpRequestParser::Status::HeadersTooLarge: {
                 const char* err = "{\"ok\":false,\"error\":\"headers_too_large\"}";
-                send_text_response(sock, 431, "Request Header Fields Too Large", "application/json", err, std::strlen(err));
+                send_text_response(conn, 431, "Request Header Fields Too Large", "application/json", err, std::strlen(err));
                 break;
             }
             case garadget::HttpRequestParser::Status::PayloadTooLarge: {
                 const char* err = "{\"ok\":false,\"error\":\"payload_too_large\"}";
-                send_text_response(sock, 413, "Payload Too Large", "application/json", err, std::strlen(err));
+                send_text_response(conn, 413, "Payload Too Large", "application/json", err, std::strlen(err));
                 break;
             }
             case garadget::HttpRequestParser::Status::BodyTimeout: {
                 const char* err = "{\"ok\":false,\"error\":\"body_timeout\"}";
-                send_text_response(sock, 408, "Request Timeout", "application/json", err, std::strlen(err));
+                send_text_response(conn, 408, "Request Timeout", "application/json", err, std::strlen(err));
                 break;
             }
             default: {
                 const char* err = "{\"ok\":false,\"error\":\"malformed_request\"}";
-                send_text_response(sock, 400, "Bad Request", "application/json", err, std::strlen(err));
+                send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
                 break;
             }
         }
-        return;
+        return false;
     }
 
-    const char* method  = g_req_parser.method();
-    const char* path    = g_req_parser.path();
-    const char* reqBuf  = g_req_parser.rawHeaders();
-    const size_t hdrLen = g_req_parser.headerLen();
-    const char* body    = g_req_parser.body();
+    const char* method   = g_req_parser.method();
+    const char* path     = g_req_parser.path();
+    const char* reqBuf   = g_req_parser.rawHeaders();
+    const size_t hdrLen  = g_req_parser.headerLen();
+    const char* body     = g_req_parser.body();
     const size_t bodyLen = g_req_parser.bodyLen();
+
+    /* Honor Connection: close from client if requested */
+    if (conn.keepAlive) {
+        size_t clen = 0;
+        const char* chdr = garadget::findHttpHeaderValue(reqBuf, hdrLen, "connection", &clen);
+        if (chdr && clen == 5 &&
+            (chdr[0] == 'c' || chdr[0] == 'C') &&
+            (chdr[1] == 'l' || chdr[1] == 'L') &&
+            (chdr[2] == 'o' || chdr[2] == 'O') &&
+            (chdr[3] == 's' || chdr[3] == 'S') &&
+            (chdr[4] == 'e' || chdr[4] == 'E')) {
+            conn.keepAlive = false;
+        }
+    }
+
+    /* Optional HTTPS-only redirect on port 80 when htpo flag is enabled */
+    if (!isHttps && tls_is_ready()) {
+        xSemaphoreTakeRecursive(g_ctx.appMutex, portMAX_DELAY);
+        const bool httpsOnly = (g_ctx.config->data().tlsFlags & garadget::DeviceConfig::kTlsFlagHttpsOnly) != 0;
+        xSemaphoreGiveRecursive(g_ctx.appMutex);
+        if (httpsOnly) {
+            conn.keepAlive = false;
+            send_https_redirect(conn, reqBuf, hdrLen, path);
+            return false;
+        }
+    }
+
+    /* Fast cached 204 for /favicon.ico so browsers stop re-requesting it */
+    if (std::strcmp(method, "GET") == 0 && std::strcmp(path, "/favicon.ico") == 0) {
+        char hdr[160];
+        const int hlen = std::snprintf(
+            hdr, sizeof(hdr),
+            "HTTP/1.1 204 No Content\r\n"
+            "Cache-Control: public, max-age=86400\r\n"
+            "Content-Length: 0\r\n"
+            "Connection: %s\r\n\r\n",
+            conn.keepAlive ? "keep-alive" : "close");
+        if (hlen > 0) send_all(conn, hdr, static_cast<size_t>(hlen));
+        return conn.keepAlive;
+    }
 
     /* Serve gzipped Web UI dashboard without auth (JS handles 401/428 modals cleanly) */
     if (std::strcmp(method, "GET") == 0 &&
         (std::strcmp(path, "/") == 0 || std::strcmp(path, "/index.html") == 0)) {
-        send_gzip_html(sock, garadget::kWebUiIndexGz, garadget::kWebUiIndexGzLen);
-        return;
+        send_gzip_html(conn, garadget::kWebUiIndexGz, garadget::kWebUiIndexGzLen);
+        return conn.keepAlive;
     }
 
     /* CSRF & Origin protection on all state-changing API requests */
     if (std::strncmp(path, "/api/", 5) == 0 &&
         !garadget::verifyCsrfProtection(reqBuf, hdrLen, method, path)) {
         const char* err = "{\"ok\":false,\"error\":\"csrf_rejected\"}";
-        send_text_response(sock, 403, "Forbidden", "application/json", err, std::strlen(err));
-        return;
+        send_text_response(conn, 403, "Forbidden", "application/json", err, std::strlen(err));
+        return conn.keepAlive;
     }
 
     /* Mandatory Web Admin Password gate + constant-time X-Auth-Token check */
@@ -218,20 +339,112 @@ void handle_client(int sock) {
 
         if (!hasPass) {
             const char* err = "{\"ok\":false,\"error\":\"password_setup_required\"}";
-            send_text_response(sock, 428, "Precondition Required", "application/json", err, std::strlen(err));
-            return;
+            send_text_response(conn, 428, "Precondition Required", "application/json", err, std::strlen(err));
+            return conn.keepAlive;
         }
         if (!authOk) {
             const char* err = "{\"ok\":false,\"error\":\"unauthorized\"}";
-            send_text_response(sock, 401, "Unauthorized", "application/json", err, std::strlen(err));
-            return;
+            send_text_response(conn, 401, "Unauthorized", "application/json", err, std::strlen(err));
+            return conn.keepAlive;
         }
     }
 
     if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/ota") == 0) {
+        conn.keepAlive = false;
         const char* err = "{\"ok\":false,\"error\":\"ota_not_enabled_yet\"}";
-        send_text_response(sock, 501, "Not Implemented", "application/json", err, std::strlen(err));
-        return;
+        send_text_response(conn, 501, "Not Implemented", "application/json", err, std::strlen(err));
+        return false;
+    }
+
+    if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/tls/ca") == 0) {
+        conn.keepAlive = false;
+        const size_t cl = g_req_parser.contentLength();
+        if (cl > 6000u) {
+            const char* err = "{\"ok\":false,\"error\":\"ca_too_large\"}";
+            send_text_response(conn, 413, "Payload Too Large", "application/json", err, std::strlen(err));
+            return false;
+        }
+        if (cl == 0u) {
+            const bool ok = tls_set_ca_cert_pem(nullptr, 0);
+            if (ok) {
+                const char* resp = "{\"ok\":true,\"caCert\":false}";
+                send_text_response(conn, 200, "OK", "application/json", resp, std::strlen(resp));
+            } else {
+                const char* err = "{\"ok\":false,\"error\":\"clear_failed\"}";
+                send_text_response(conn, 500, "Internal Server Error", "application/json", err, std::strlen(err));
+            }
+            return false;
+        }
+
+        auto* pemBuf = static_cast<char*>(pvPortMalloc(cl + 1));
+        if (!pemBuf) {
+            const char* err = "{\"ok\":false,\"error\":\"out_of_memory\"}";
+            send_text_response(conn, 500, "Internal Server Error", "application/json", err, std::strlen(err));
+            return false;
+        }
+        size_t got = 0;
+        if (leftoverLen > 0) {
+            const size_t copy = (leftoverLen > cl) ? cl : leftoverLen;
+            std::memcpy(pemBuf, leftover, copy);
+            got = copy;
+        }
+        const uint32_t caDeadline = tick_ms() + 4000u;
+        while (got < cl && static_cast<int32_t>(caDeadline - tick_ms()) > 0) {
+            const int n = conn_recv(conn, pemBuf + got, cl - got);
+            if (n <= 0) break;
+            got += static_cast<size_t>(n);
+        }
+        pemBuf[got] = '\0';
+
+        const bool ok = (got == cl) && tls_set_ca_cert_pem(pemBuf, got);
+        vPortFree(pemBuf);
+        if (ok) {
+            const char* resp = "{\"ok\":true,\"caCert\":true}";
+            send_text_response(conn, 200, "OK", "application/json", resp, std::strlen(resp));
+        } else {
+            const char* err = "{\"ok\":false,\"error\":\"invalid_pem\"}";
+            send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
+        }
+        return false;
+    }
+
+    if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/tls/regen") == 0) {
+        conn.keepAlive = false;
+        const bool ok = tls_regenerate_server_cert();
+        if (ok) {
+            TlsInfo ti{};
+            tls_get_info(&ti);
+            garadget::JsonWriter w(g_resp_buf, sizeof(g_resp_buf));
+            w.beginObject();
+            w.keyBool("ok", true);
+            w.keyString("fp", ti.certFingerprint);
+            w.keyString("subj", ti.certSubject);
+            w.endObject();
+            send_text_response(conn, 200, "OK", "application/json", w.c_str(), w.length());
+        } else {
+            const char* err = "{\"ok\":false,\"error\":\"cert_regen_failed\"}";
+            send_text_response(conn, 500, "Internal Server Error", "application/json", err, std::strlen(err));
+        }
+        return false;
+    }
+
+    if (std::strcmp(method, "GET") == 0 && std::strcmp(path, "/api/tls") == 0) {
+        TlsInfo ti{};
+        tls_get_info(&ti);
+        garadget::JsonWriter w(g_resp_buf, sizeof(g_resp_buf));
+        w.beginObject();
+        w.keyBool("ready", ti.ready);
+        w.keyBool("srvCert", ti.serverCertLoaded);
+        w.keyBool("caCert", ti.caCertLoaded);
+        w.keyString("fp", ti.certFingerprint);
+        w.keyString("subj", ti.certSubject);
+        w.keyString("httpsProto", ti.lastHttpsProto);
+        w.keyString("httpsCipher", ti.lastHttpsCipher);
+        w.keyString("mqttsProto", ti.lastMqttsProto);
+        w.keyString("mqttsCipher", ti.lastMqttsCipher);
+        w.endObject();
+        send_text_response(conn, 200, "OK", "application/json", w.c_str(), w.length());
+        return conn.keepAlive;
     }
 
     if (std::strcmp(method, "GET") == 0 && std::strcmp(path, "/api/status") == 0) {
@@ -289,7 +502,7 @@ void handle_client(int sock) {
         w.endObject();
         xSemaphoreGiveRecursive(g_ctx.appMutex);
 
-        send_text_response(sock, 200, "OK", "application/json", w.c_str(), w.length());
+        send_text_response(conn, 200, "OK", "application/json", w.c_str(), w.length());
     } else if (std::strcmp(method, "GET") == 0 && std::strcmp(path, "/api/perf") == 0) {
         TaskStatus_t tasks[12];
         uint32_t totalRunTime = 0;
@@ -325,7 +538,7 @@ void handle_client(int sock) {
         fs_stats(&fsUsed, &fsTotal);
         NetStatus ns{};
         net_get_status(&ns);
-        char mqttTcp[64];
+        char mqttTcp[80];
         mqtt_tcp_last_status(mqttTcp, sizeof(mqttTcp));
         const uint8_t mqttAck = g_ctx.mqtt ? g_ctx.mqtt->lastConnAck() : 0u;
 
@@ -357,7 +570,7 @@ void handle_client(int sock) {
         w.endArray();
         w.endObject();
 
-        send_text_response(sock, 200, "OK", "application/json", w.c_str(), w.length());
+        send_text_response(conn, 200, "OK", "application/json", w.c_str(), w.length());
     } else if (std::strcmp(method, "GET") == 0 && std::strcmp(path, "/api/config") == 0) {
         NetStatus ns{};
         net_get_status(&ns);
@@ -366,7 +579,7 @@ void handle_client(int sock) {
                              g_ctx.wifi->deviceId(), g_ctx.wifi->systemVersion(),
                              ns.ssid, ns.ip, ns.mac);
         xSemaphoreGiveRecursive(g_ctx.appMutex);
-        send_text_response(sock, 200, "OK", "application/json", g_resp_buf, std::strlen(g_resp_buf));
+        send_text_response(conn, 200, "OK", "application/json", g_resp_buf, std::strlen(g_resp_buf));
     } else if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/config") == 0) {
         xSemaphoreTakeRecursive(g_ctx.appMutex, portMAX_DELAY);
         const int res = g_ctx.config->applyJsonConfig(body, bodyLen);
@@ -380,10 +593,10 @@ void handle_client(int sock) {
 
         if (res < 0) {
             const char* err = "{\"ok\":false,\"error\":\"invalid_config\"}";
-            send_text_response(sock, 400, "Bad Request", "application/json", err, std::strlen(err));
+            send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
         } else {
             const char* ok = "{\"ok\":true}";
-            send_text_response(sock, 200, "OK", "application/json", ok, std::strlen(ok));
+            send_text_response(conn, 200, "OK", "application/json", ok, std::strlen(ok));
             if (triggerSaved && g_ctx.onConfigSaved) {
                 g_ctx.onConfigSaved(g_ctx.hookCtx);
             }
@@ -411,10 +624,10 @@ void handle_client(int sock) {
 
         if (ok) {
             const char* resp = "{\"ok\":true}";
-            send_text_response(sock, 200, "OK", "application/json", resp, std::strlen(resp));
+            send_text_response(conn, 200, "OK", "application/json", resp, std::strlen(resp));
         } else {
             const char* err = "{\"ok\":false,\"error\":\"invalid_or_busy\"}";
-            send_text_response(sock, 400, "Bad Request", "application/json", err, std::strlen(err));
+            send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
         }
     } else if (std::strcmp(method, "POST") == 0 && std::strcmp(path, "/api/system") == 0) {
         struct ActCtx {
@@ -430,60 +643,252 @@ void handle_client(int sock) {
         garadget::parseFlatJsonObject(body, bodyLen, cb, &a);
         if (!is_known_system_action(a.action)) {
             const char* err = "{\"ok\":false,\"error\":\"unknown_action\"}";
-            send_text_response(sock, 400, "Bad Request", "application/json", err, std::strlen(err));
-            return;
+            send_text_response(conn, 400, "Bad Request", "application/json", err, std::strlen(err));
+            return conn.keepAlive;
         }
         const char* ok = "{\"ok\":true}";
-        send_text_response(sock, 200, "OK", "application/json", ok, std::strlen(ok));
+        send_text_response(conn, 200, "OK", "application/json", ok, std::strlen(ok));
         if (g_ctx.onSystemAction) {
             g_ctx.onSystemAction(a.action, g_ctx.hookCtx);
         }
     } else {
         const char* nf = "{\"ok\":false,\"error\":\"not_found\"}";
-        send_text_response(sock, 404, "Not Found", "application/json", nf, std::strlen(nf));
+        send_text_response(conn, 404, "Not Found", "application/json", nf, std::strlen(nf));
     }
+    return conn.keepAlive;
+}
+
+struct HttpsSlot {
+    int                  sock           = -1;
+    mbedtls_ssl_context* ssl            = nullptr;
+    uint32_t             lastActivityMs = 0;
+};
+
+constexpr int      kHttpsSlots         = 2;
+constexpr uint32_t kHttpsIdleTimeoutMs = 20000u;
+
+void close_https_slot(HttpsSlot& slot) {
+    if (slot.ssl) {
+        mbedtls_ssl_close_notify(slot.ssl);
+        mbedtls_ssl_free(slot.ssl);
+        vPortFree(slot.ssl);
+        slot.ssl = nullptr;
+    }
+    if (slot.sock >= 0) {
+        lwip_close(slot.sock);
+        slot.sock = -1;
+    }
+    slot.lastActivityMs = 0;
+}
+
+bool open_https_slot(HttpsSlot& slot, int clientSock) {
+    close_https_slot(slot);
+    const mbedtls_ssl_config* conf = tls_server_config();
+    if (!conf) {
+        lwip_close(clientSock);
+        return false;
+    }
+
+    auto* ssl = static_cast<mbedtls_ssl_context*>(pvPortMalloc(sizeof(mbedtls_ssl_context)));
+    if (!ssl) {
+        lwip_close(clientSock);
+        return false;
+    }
+    mbedtls_ssl_init(ssl);
+    if (mbedtls_ssl_setup(ssl, conf) != 0) {
+        mbedtls_ssl_free(ssl);
+        vPortFree(ssl);
+        lwip_close(clientSock);
+        return false;
+    }
+
+    slot.sock = clientSock;
+    slot.ssl  = ssl;
+
+    struct timeval tv{};
+    tv.tv_sec  = 2;
+    tv.tv_usec = 0;
+    lwip_setsockopt(slot.sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    lwip_setsockopt(slot.sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    int nodelay = 1;
+    lwip_setsockopt(slot.sock, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+
+    mbedtls_ssl_set_bio(slot.ssl, &slot.sock, tls_bio_send, tls_bio_recv, tls_bio_recv_timeout);
+
+    tls_handshake_lock();
+    int rc = 0;
+    const uint32_t hsStart = tick_ms();
+    do {
+        p1_iwdg_feed();
+        rc = mbedtls_ssl_handshake(slot.ssl);
+        if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
+            if ((tick_ms() - hsStart) >= 3500u) {
+                rc = MBEDTLS_ERR_SSL_TIMEOUT;
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+    } while (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE);
+    const uint32_t hsMs = tick_ms() - hsStart;
+    tls_handshake_unlock();
+
+    if (rc != 0) {
+        close_https_slot(slot);
+        return false;
+    }
+
+    tls_note_https_session(slot.ssl, hsMs);
+    slot.lastActivityMs = tick_ms();
+    return true;
+}
+
+int bind_listen_socket(uint16_t port) {
+    const int s = lwip_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s < 0) {
+        return -1;
+    }
+    int opt = 1;
+    lwip_setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in addr{};
+    addr.sin_family      = AF_INET;
+    addr.sin_port        = lwip_htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+
+    if (lwip_bind(s, reinterpret_cast<const struct sockaddr*>(&addr), sizeof(addr)) < 0 ||
+        lwip_listen(s, 4) < 0) {
+        lwip_close(s);
+        return -1;
+    }
+    return s;
 }
 
 void http_server_task(void* arg) {
     (void)arg;
-    /* Wait for LwIP tcpip_thread to initialize */
     while (!g_ctx.wifi || !g_ctx.wifi->isReady()) {
         vTaskDelay(pdMS_TO_TICKS(200));
     }
 
-    int listenSock = -1;
+    int listenHttp  = -1;
+    int listenHttps = -1;
+    HttpsSlot slots[kHttpsSlots];
+
     for (;;) {
-        if (listenSock < 0) {
-            listenSock = lwip_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-            if (listenSock < 0) {
-                vTaskDelay(pdMS_TO_TICKS(500));
-                continue;
-            }
-            int opt = 1;
-            lwip_setsockopt(listenSock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+        if (listenHttp < 0) {
+            listenHttp = bind_listen_socket(80);
+        }
+        if (listenHttps < 0 && tls_is_ready()) {
+            listenHttps = bind_listen_socket(443);
+        }
+        if (listenHttp < 0 && listenHttps < 0) {
+            vTaskDelay(pdMS_TO_TICKS(500));
+            continue;
+        }
 
-            struct sockaddr_in addr{};
-            addr.sin_family      = AF_INET;
-            addr.sin_port        = lwip_htons(80);
-            addr.sin_addr.s_addr = htonl(INADDR_ANY);
-
-            if (lwip_bind(listenSock, reinterpret_cast<const struct sockaddr*>(&addr), sizeof(addr)) < 0 ||
-                lwip_listen(listenSock, 3) < 0) {
-                lwip_close(listenSock);
-                listenSock = -1;
-                vTaskDelay(pdMS_TO_TICKS(500));
-                continue;
+        /* Service any slot that already has decrypted bytes buffered in mbedTLS */
+        for (int i = 0; i < kHttpsSlots; ++i) {
+            if (slots[i].ssl && mbedtls_ssl_get_bytes_avail(slots[i].ssl) > 0) {
+                HttpConn conn{slots[i].sock, slots[i].ssl, true};
+                if (handle_client(conn, true)) {
+                    slots[i].lastActivityMs = tick_ms();
+                } else {
+                    close_https_slot(slots[i]);
+                }
             }
         }
 
-        struct sockaddr_in peer{};
-        socklen_t peerLen = sizeof(peer);
-        const int clientSock = lwip_accept(listenSock, reinterpret_cast<struct sockaddr*>(&peer), &peerLen);
-        if (clientSock >= 0) {
-            handle_client(clientSock);
-            lwip_close(clientSock);
-        } else {
-            vTaskDelay(pdMS_TO_TICKS(20));
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        int maxFd = -1;
+        if (listenHttp >= 0) {
+            FD_SET(listenHttp, &rfds);
+            if (listenHttp > maxFd) maxFd = listenHttp;
+        }
+        if (listenHttps >= 0) {
+            FD_SET(listenHttps, &rfds);
+            if (listenHttps > maxFd) maxFd = listenHttps;
+        }
+        for (int i = 0; i < kHttpsSlots; ++i) {
+            if (slots[i].sock >= 0) {
+                FD_SET(slots[i].sock, &rfds);
+                if (slots[i].sock > maxFd) maxFd = slots[i].sock;
+            }
+        }
+
+        struct timeval tv{};
+        tv.tv_sec  = 0;
+        tv.tv_usec = 250000;
+        p1_iwdg_feed();
+        const int ready = lwip_select(maxFd + 1, &rfds, nullptr, nullptr, &tv);
+
+        const uint32_t now = tick_ms();
+        if (ready > 0) {
+            /* 1. Prioritize already-open keep-alive HTTPS slots (zero handshake!) */
+            for (int i = 0; i < kHttpsSlots; ++i) {
+                if (slots[i].sock >= 0 && FD_ISSET(slots[i].sock, &rfds)) {
+                    HttpConn conn{slots[i].sock, slots[i].ssl, true};
+                    if (handle_client(conn, true)) {
+                        slots[i].lastActivityMs = tick_ms();
+                    } else {
+                        close_https_slot(slots[i]);
+                    }
+                }
+            }
+
+            /* 2. Accept new HTTPS connection into a free slot (evict oldest only if full) */
+            if (listenHttps >= 0 && FD_ISSET(listenHttps, &rfds)) {
+                struct sockaddr_in peer{};
+                socklen_t peerLen = sizeof(peer);
+                const int clientSock = lwip_accept(listenHttps, reinterpret_cast<struct sockaddr*>(&peer), &peerLen);
+                if (clientSock >= 0) {
+                    int target = -1;
+                    for (int i = 0; i < kHttpsSlots; ++i) {
+                        if (slots[i].sock < 0) {
+                            target = i;
+                            break;
+                        }
+                    }
+                    if (target < 0) {
+                        target = 0;
+                        uint32_t oldestAge = now - slots[0].lastActivityMs;
+                        for (int i = 1; i < kHttpsSlots; ++i) {
+                            const uint32_t age = now - slots[i].lastActivityMs;
+                            if (age > oldestAge) {
+                                oldestAge = age;
+                                target = i;
+                            }
+                        }
+                    }
+                    open_https_slot(slots[target], clientSock);
+                }
+            }
+
+            /* 3. Accept plain HTTP connection on port 80 */
+            if (listenHttp >= 0 && FD_ISSET(listenHttp, &rfds)) {
+                struct sockaddr_in peer{};
+                socklen_t peerLen = sizeof(peer);
+                const int clientSock = lwip_accept(listenHttp, reinterpret_cast<struct sockaddr*>(&peer), &peerLen);
+                if (clientSock >= 0) {
+                    struct timeval ctv{};
+                    ctv.tv_sec  = 2;
+                    ctv.tv_usec = 0;
+                    lwip_setsockopt(clientSock, SOL_SOCKET, SO_RCVTIMEO, &ctv, sizeof(ctv));
+                    lwip_setsockopt(clientSock, SOL_SOCKET, SO_SNDTIMEO, &ctv, sizeof(ctv));
+                    int nodelay = 1;
+                    lwip_setsockopt(clientSock, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+                    HttpConn conn{clientSock, nullptr, false};
+                    handle_client(conn, false);
+                    lwip_close(clientSock);
+                }
+            }
+        }
+
+        /* 4. Reap idle HTTPS slots after 20s of silence to return RAM to heap */
+        const uint32_t afterNow = tick_ms();
+        for (int i = 0; i < kHttpsSlots; ++i) {
+            if (slots[i].sock >= 0 && (afterNow - slots[i].lastActivityMs) >= kHttpsIdleTimeoutMs) {
+                close_https_slot(slots[i]);
+            }
         }
     }
 }

@@ -146,6 +146,9 @@ inline bool verifyCsrfProtection(const char* headers, size_t headerLen,
     if (path && std::strcmp(path, "/api/ota") == 0) {
         return startsWithCi(ct, ctLen, "application/octet-stream");
     }
+    if (path && std::strcmp(path, "/api/tls/ca") == 0) {
+        return startsWithCi(ct, ctLen, "application/x-pem-file");
+    }
     return startsWithCi(ct, ctLen, "application/json");
 }
 

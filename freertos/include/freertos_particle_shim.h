@@ -56,6 +56,8 @@ struct WifiResolveShim {
 };
 static inline const WifiResolveShim WiFi{};
 
+struct mbedtls_ssl_context;
+
 class TCPClient {
 public:
     TCPClient() = default;
@@ -71,6 +73,7 @@ public:
 private:
     int     sock_ = -1;
     bool    connected_ = false;
+    mbedtls_ssl_context* ssl_ = nullptr;
     uint8_t rxBuf_[64]{};
     size_t  rxHead_ = 0;
     size_t  rxTail_ = 0;

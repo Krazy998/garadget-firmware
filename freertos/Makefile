@@ -12,6 +12,7 @@ HAL_F2       := $(DEPS_DIR)/stm32f2xx-hal-driver
 TINYUSB_DIR  := $(DEPS_DIR)/tinyusb
 LITTLEFS_DIR := $(DEPS_DIR)/littlefs
 LWIP_DIR     := $(DEPS_DIR)/lwip
+MBEDTLS_DIR  := $(DEPS_DIR)/mbedtls
 
 CC           := $(TOOLCHAIN)/arm-none-eabi-gcc
 CXX          := $(TOOLCHAIN)/arm-none-eabi-g++
@@ -28,6 +29,7 @@ LINKER_LD    := linker/stm32f205_p1_dfu.ld
 CPU_FLAGS    := -mcpu=cortex-m3 -mthumb -mfloat-abi=soft
 DEFS         := -DSTM32F205xx -DUSE_HAL_DRIVER -DHSE_VALUE=26000000U \
                 -DGARADGET_FREERTOS \
+                -DMBEDTLS_CONFIG_FILE='"garadget_mbedtls_config.h"' \
                 -DLFS_NO_MALLOC -DLFS_NO_DEBUG -DLFS_NO_WARN -DLFS_NO_ERROR
 
 INCLUDES     := \
@@ -40,7 +42,9 @@ INCLUDES     := \
     -I$(FREERTOS_DIR)/portable/GCC/ARM_CM3 \
     -I$(TINYUSB_DIR)/src \
     -I$(LITTLEFS_DIR) \
-    -I$(LWIP_DIR)/src/include
+    -I$(LWIP_DIR)/src/include \
+    -I$(MBEDTLS_DIR)/include \
+    -I$(MBEDTLS_DIR)/library
 
 COMMON_FLAGS := $(CPU_FLAGS) $(DEFS) $(INCLUDES) \
                 -Os -g -ffunction-sections -fdata-sections \
@@ -72,6 +76,7 @@ APP_CXX_SRCS := \
     src/fs_p1.cpp \
     src/hal_p1_door.cpp \
     src/net/net_p1.cpp \
+    src/net/tls_p1.cpp \
     src/net/mqtt_transport_lwip.cpp \
     src/net/wifi_manager_freertos.cpp \
     src/net/web_server_p1.cpp \
@@ -154,7 +159,75 @@ VENDOR_C_SRCS := \
     $(LWIP_DIR)/src/api/netifapi.c \
     $(LWIP_DIR)/src/api/sockets.c \
     $(LWIP_DIR)/src/api/tcpip.c \
-    $(LWIP_DIR)/src/netif/ethernet.c
+    $(LWIP_DIR)/src/netif/ethernet.c \
+    $(MBEDTLS_DIR)/library/aes.c \
+    $(MBEDTLS_DIR)/library/asn1parse.c \
+    $(MBEDTLS_DIR)/library/asn1write.c \
+    $(MBEDTLS_DIR)/library/base64.c \
+    $(MBEDTLS_DIR)/library/bignum.c \
+    $(MBEDTLS_DIR)/library/bignum_core.c \
+    $(MBEDTLS_DIR)/library/bignum_mod.c \
+    $(MBEDTLS_DIR)/library/bignum_mod_raw.c \
+    $(MBEDTLS_DIR)/library/block_cipher.c \
+    $(MBEDTLS_DIR)/library/chacha20.c \
+    $(MBEDTLS_DIR)/library/chachapoly.c \
+    $(MBEDTLS_DIR)/library/cipher.c \
+    $(MBEDTLS_DIR)/library/cipher_wrap.c \
+    $(MBEDTLS_DIR)/library/constant_time.c \
+    $(MBEDTLS_DIR)/library/ctr_drbg.c \
+    $(MBEDTLS_DIR)/library/ecdh.c \
+    $(MBEDTLS_DIR)/library/ecdsa.c \
+    $(MBEDTLS_DIR)/library/ecp.c \
+    $(MBEDTLS_DIR)/library/ecp_curves.c \
+    $(MBEDTLS_DIR)/library/ecp_curves_new.c \
+    $(MBEDTLS_DIR)/library/entropy.c \
+    $(MBEDTLS_DIR)/library/entropy_poll.c \
+    $(MBEDTLS_DIR)/library/gcm.c \
+    $(MBEDTLS_DIR)/library/hkdf.c \
+    $(MBEDTLS_DIR)/library/md.c \
+    $(MBEDTLS_DIR)/library/mps_reader.c \
+    $(MBEDTLS_DIR)/library/oid.c \
+    $(MBEDTLS_DIR)/library/pem.c \
+    $(MBEDTLS_DIR)/library/pk.c \
+    $(MBEDTLS_DIR)/library/pk_ecc.c \
+    $(MBEDTLS_DIR)/library/pk_wrap.c \
+    $(MBEDTLS_DIR)/library/pkparse.c \
+    $(MBEDTLS_DIR)/library/pkwrite.c \
+    $(MBEDTLS_DIR)/library/platform.c \
+    $(MBEDTLS_DIR)/library/platform_util.c \
+    $(MBEDTLS_DIR)/library/poly1305.c \
+    $(MBEDTLS_DIR)/library/psa_crypto.c \
+    $(MBEDTLS_DIR)/library/psa_crypto_aead.c \
+    $(MBEDTLS_DIR)/library/psa_crypto_cipher.c \
+    $(MBEDTLS_DIR)/library/psa_crypto_client.c \
+    $(MBEDTLS_DIR)/library/psa_crypto_driver_wrappers_no_static.c \
+    $(MBEDTLS_DIR)/library/psa_crypto_ecp.c \
+    $(MBEDTLS_DIR)/library/psa_crypto_hash.c \
+    $(MBEDTLS_DIR)/library/psa_crypto_mac.c \
+    $(MBEDTLS_DIR)/library/psa_crypto_random.c \
+    $(MBEDTLS_DIR)/library/psa_crypto_rsa.c \
+    $(MBEDTLS_DIR)/library/psa_crypto_slot_management.c \
+    $(MBEDTLS_DIR)/library/psa_util.c \
+    $(MBEDTLS_DIR)/library/rsa.c \
+    $(MBEDTLS_DIR)/library/rsa_alt_helpers.c \
+    $(MBEDTLS_DIR)/library/sha256.c \
+    $(MBEDTLS_DIR)/library/sha512.c \
+    $(MBEDTLS_DIR)/library/ssl_ciphersuites.c \
+    $(MBEDTLS_DIR)/library/ssl_client.c \
+    $(MBEDTLS_DIR)/library/ssl_msg.c \
+    $(MBEDTLS_DIR)/library/ssl_ticket.c \
+    $(MBEDTLS_DIR)/library/ssl_tls.c \
+    $(MBEDTLS_DIR)/library/ssl_tls12_client.c \
+    $(MBEDTLS_DIR)/library/ssl_tls12_server.c \
+    $(MBEDTLS_DIR)/library/ssl_tls13_client.c \
+    $(MBEDTLS_DIR)/library/ssl_tls13_generic.c \
+    $(MBEDTLS_DIR)/library/ssl_tls13_keys.c \
+    $(MBEDTLS_DIR)/library/ssl_tls13_server.c \
+    $(MBEDTLS_DIR)/library/x509.c \
+    $(MBEDTLS_DIR)/library/x509_create.c \
+    $(MBEDTLS_DIR)/library/x509_crt.c \
+    $(MBEDTLS_DIR)/library/x509write.c \
+    $(MBEDTLS_DIR)/library/x509write_crt.c
 
 APP_OBJS     := $(patsubst %.c,$(BUILD_DIR)/app/%.o,$(APP_C_SRCS)) \
                 $(patsubst %.cpp,$(BUILD_DIR)/app/%.o,$(APP_CXX_SRCS))
@@ -201,6 +274,27 @@ $(BUILD_DIR)/core/%.o: $(ROOT_DIR)/src/%.cpp
 $(BUILD_DIR)/vendor/startup_stm32f205xx.o: $(STARTUP_ASM)
 	@mkdir -p "$(dir $@)"
 	"$(CC)" $(ASFLAGS) -c "$<" -o "$@"
+
+# Compile hot-path mbedTLS crypto primitives with -O3 for 2-3x faster Cortex-M3 TLS handshakes
+CRYPTO_FAST_OBJS := \
+    $(BUILD_DIR)/vendor/mbedtls/library/bignum.o \
+    $(BUILD_DIR)/vendor/mbedtls/library/bignum_core.o \
+    $(BUILD_DIR)/vendor/mbedtls/library/bignum_mod.o \
+    $(BUILD_DIR)/vendor/mbedtls/library/bignum_mod_raw.o \
+    $(BUILD_DIR)/vendor/mbedtls/library/ecp.o \
+    $(BUILD_DIR)/vendor/mbedtls/library/ecp_curves.o \
+    $(BUILD_DIR)/vendor/mbedtls/library/ecp_curves_new.o \
+    $(BUILD_DIR)/vendor/mbedtls/library/ecdh.o \
+    $(BUILD_DIR)/vendor/mbedtls/library/ecdsa.o \
+    $(BUILD_DIR)/vendor/mbedtls/library/chacha20.o \
+    $(BUILD_DIR)/vendor/mbedtls/library/poly1305.o \
+    $(BUILD_DIR)/vendor/mbedtls/library/chachapoly.o \
+    $(BUILD_DIR)/vendor/mbedtls/library/sha256.o \
+    $(BUILD_DIR)/vendor/mbedtls/library/sha512.o
+
+$(CRYPTO_FAST_OBJS): $(BUILD_DIR)/vendor/%.o: $(DEPS_DIR)/%.c
+	@mkdir -p "$(dir $@)"
+	"$(CC)" $(subst -Os,-O3,$(CFLAGS)) -Wno-unused-parameter -c "$<" -o "$@"
 
 $(BUILD_DIR)/vendor/%.o: $(DEPS_DIR)/%.c
 	@mkdir -p "$(dir $@)"

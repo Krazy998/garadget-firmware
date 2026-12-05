@@ -184,6 +184,19 @@ nav button.active{color:#fff;background:var(--accent)}
       <h2>MQTT Broker &amp; Home Assistant</h2>
       <label class="toggle"><input type="checkbox" id="cfg-mqtt"> Enable MQTT Client</label>
       <label class="toggle"><input type="checkbox" id="cfg-ha"> Enable Home Assistant Auto-Discovery</label>
+      <label class="toggle"><input type="checkbox" id="cfg-mqts" onchange="onMqtsToggle()"> Enable TLS / MQTTS (ChaCha20-Poly1305 &middot; Port 8883)</label>
+      <div id="mqttTlsBox" style="display:none;margin:8px 0 12px;padding:12px;border-radius:10px;background:var(--card2);border:1px solid var(--border)">
+        <label class="toggle" style="margin-top:0"><input type="checkbox" id="cfg-mqinsec"> Allow self-signed broker cert (skip CA verification)</label>
+        <div class="field" style="margin:10px 0 0">
+          <label>Broker CA Certificate (<code>/ca.pem</code>): <strong id="caStatus">Not uploaded</strong></label>
+          <input type="file" id="caFile" accept=".pem,.crt,.cer" style="padding:8px;border:1px dashed var(--border);border-radius:9px;background:var(--card);color:var(--fg);width:100%">
+          <small>Upload your broker's root/CA PEM certificate (&le;6 KB) for strict TLS verification.</small>
+        </div>
+        <div class="actions" style="margin-top:8px">
+          <button class="btn btn-ghost" onclick="uploadCaCert()">Upload CA Cert</button>
+          <button class="btn btn-ghost" onclick="clearCaCert()">Clear CA Cert</button>
+        </div>
+      </div>
       <div class="grid" style="margin-top:12px">
         <div class="field"><label>Broker Host or IP</label><input type="text" id="cfg-mqhost" placeholder="192.168.1.10 or mqtt.lan"></div>
         <div class="field"><label>Broker Port</label><input type="number" id="cfg-mqpt" min="1" max="65535" value="1883"></div>
@@ -306,13 +319,21 @@ nav button.active{color:#fff;background:var(--accent)}
       </div>
     </div>
     <div class="card">
-      <h2>Web UI Security</h2>
+      <h2>Web UI Security &amp; HTTPS (TLS 1.3)</h2>
       <div class="grid">
         <div class="field"><label>New Admin Password</label><input type="password" id="cfg-apass" maxlength="31" placeholder="8-31 printable ASCII characters"></div>
         <div class="field"><label>Confirm New Password</label><input type="password" id="cfg-apass2" maxlength="31" placeholder="Re-enter new password"></div>
       </div>
       <div class="field"><small id="apassHint">Password protection is required (8–31 printable ASCII characters). If forgotten, hold the physical M button for 3s to enter Wi-Fi Setup Mode (192.168.0.1) to reset it.</small></div>
       <div class="actions"><button class="btn" onclick="saveAdminPass()">Update Password</button></div>
+      <div id="tlsSecBox" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+        <label class="toggle"><input type="checkbox" id="cfg-htpo"> HTTPS Only (redirect HTTP port 80 &rarr; HTTPS port 443)</label>
+        <div class="code-box" id="tlsInfoBox" style="margin-top:8px">TLS: loading...</div>
+        <div class="actions">
+          <button class="btn" onclick="saveHttpsCfg()">Save HTTPS Policy</button>
+          <button class="btn btn-ghost" onclick="regenHttpsCert()">Regenerate HTTPS Cert</button>
+        </div>
+      </div>
     </div>
     <div class="card">
       <h2>Firmware Update (Local OTA)</h2>
@@ -382,7 +403,8 @@ setTheme(localStorage.getItem('g_theme')||(matchMedia('(prefers-color-scheme:lig
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('#tabs button,.tab').forEach(el=>el.classList.remove('active'));
   b.classList.add('active');$('tab-'+b.dataset.tab).classList.add('active');
-  if(b.dataset.tab==='sys')pollPerf();
+  if(b.dataset.tab==='sys'){pollPerf().then(loadTlsInfo);}
+  if(b.dataset.tab==='mqtt')loadTlsInfo();
 });
 
 async function api(path,method='GET',body=null){
@@ -504,6 +526,10 @@ async function loadConfig(){
     $('cfg-rlp').value=c.rlp;
     $('cfg-mqtt').checked=!!c.mqtt;
     $('cfg-ha').checked=!!c.ha;
+    $('cfg-mqts').checked=!!c.mqts;
+    $('cfg-mqinsec').checked=!!c.mqinsec;
+    $('cfg-htpo').checked=!!c.htpo;
+    $('mqttTlsBox').style.display=c.mqts?'block':'none';
     $('cfg-mqhost').value=c.mqhost||'';
     $('cfg-mqpt').value=c.mqpt||1883;
     $('cfg-mqus').value=c.mqus||'';
@@ -531,8 +557,71 @@ async function loadConfig(){
     $('cfg-ledb').value=String(c.ledb??100);
     $('ledbLbl').textContent=(c.ledb??100)+'%';
     toggleStaticIp();
+    await loadTlsInfo();
     return true;
   }catch(e){return false;}
+}
+
+function onMqtsToggle(){
+  const on=$('cfg-mqts').checked;
+  $('mqttTlsBox').style.display=on?'block':'none';
+  const pt=$('cfg-mqpt');
+  if(on&&Number(pt.value)===1883)pt.value=8883;
+  else if(!on&&Number(pt.value)===8883)pt.value=1883;
+}
+
+async function loadTlsInfo(){
+  if(!authToken)return;
+  try{
+    const t=await api('/api/tls');
+    $('tlsSecBox').style.display='block';
+    $('caStatus').textContent=t.caCert?'Loaded (/ca.pem)':'Not uploaded';
+    const fp=t.fp?(t.fp.slice(0,16)+'...'+t.fp.slice(-16)):'-';
+    const hs=(t.httpsProto&&t.httpsProto!=='-')?(t.httpsProto+' · '+t.httpsCipher):'Ready on :443';
+    const ms=(t.mqttsProto&&t.mqttsProto!=='-')?(t.mqttsProto+' · '+t.mqttsCipher):'Idle';
+    $('tlsInfoBox').textContent='HTTPS Cert: '+(t.subj||'-')+' | SHA-256: '+fp+'\nHTTPS: '+hs+' | MQTTS: '+ms;
+  }catch(e){}
+}
+
+function saveHttpsCfg(){
+  saveCfg({htpo:$('cfg-htpo').checked?1:0});
+}
+
+async function regenHttpsCert(){
+  if(!confirm('Generate a new self-signed ECDSA P-256 HTTPS certificate? Browsers will prompt to accept the new certificate.'))return;
+  try{
+    await api('/api/tls/regen','POST',{});
+    toast('New HTTPS certificate generated');
+    loadTlsInfo();
+  }catch(e){toast('Certificate regeneration failed',true);}
+}
+
+async function uploadCaCert(){
+  const inp=$('caFile');
+  if(!inp.files||!inp.files.length){toast('Select a PEM CA certificate file first',true);return;}
+  const txt=await inp.files[0].text();
+  if(txt.length===0||txt.length>6000){toast('CA file must be 1..6000 bytes',true);return;}
+  try{
+    const h={'Content-Type':'application/x-pem-file','Accept':'application/json'};
+    if(authToken)h['X-Auth-Token']=authToken;
+    const r=await fetch('/api/tls/ca',{method:'POST',headers:h,body:txt});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    inp.value='';
+    toast('CA certificate uploaded to /ca.pem');
+    loadTlsInfo();
+  }catch(e){toast('Invalid PEM CA certificate',true);}
+}
+
+async function clearCaCert(){
+  if(!confirm('Remove saved /ca.pem certificate?'))return;
+  try{
+    const h={'Content-Type':'application/x-pem-file','Accept':'application/json'};
+    if(authToken)h['X-Auth-Token']=authToken;
+    const r=await fetch('/api/tls/ca',{method:'POST',headers:h,body:''});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    toast('CA certificate removed');
+    loadTlsInfo();
+  }catch(e){toast('Failed to clear CA certificate',true);}
 }
 
 function toggleStaticIp(){$('staticIpBox').style.display=$('cfg-ipm').value==='1'?'grid':'none';}
@@ -545,7 +634,7 @@ async function exportCfg(){
   try{
     const c=await api('/api/config');
     const clean={};
-    ['nme','rdt','mtt','rlt','rlp','srr','srt','smode','aev','aot','ans','ane','tzo','ntp','mqtt','ha','hapfx','mqhost','mqpt','mqus','mqto','ipm','sip','smask','sgw','sdns','leds','ledb'].forEach(k=>{if(c[k]!==undefined)clean[k]=c[k];});
+    ['nme','rdt','mtt','rlt','rlp','srr','srt','smode','aev','aot','ans','ane','tzo','ntp','mqtt','ha','hapfx','mqhost','mqpt','mqus','mqto','mqts','mqinsec','htpo','ipm','sip','smask','sgw','sdns','leds','ledb'].forEach(k=>{if(c[k]!==undefined)clean[k]=c[k];});
     const blob=new Blob([JSON.stringify(clean,null,2)],{type:'application/json'});
     const a=document.createElement('a');
     a.href=URL.createObjectURL(blob);
@@ -560,7 +649,7 @@ async function importCfg(){
   if(!inp.files||!inp.files.length){toast('Select a .json backup file first',true);return;}
   try{
     const raw=JSON.parse(await inp.files[0].text());
-    const allowed=['nme','rdt','mtt','rlt','rlp','srr','srt','smode','aev','aot','ans','ane','tzo','ntp','mqtt','ha','hapfx','mqhost','mqip','mqpt','mqus','mqpw','mqto','ipm','sip','smask','sgw','sdns','leds','ledb'];
+    const allowed=['nme','rdt','mtt','rlt','rlp','srr','srt','smode','aev','aot','ans','ane','tzo','ntp','mqtt','ha','hapfx','mqhost','mqip','mqpt','mqus','mqpw','mqto','mqts','mqinsec','htpo','ipm','sip','smask','sgw','sdns','leds','ledb'];
     const clean={};
     allowed.forEach(k=>{if(raw[k]!==undefined)clean[k]=raw[k];});
     const count=Object.keys(clean).length;
@@ -603,6 +692,7 @@ function saveDoorCfg(){
 function saveMqttCfg(){
   const p={
     mqtt:$('cfg-mqtt').checked?1:0,ha:$('cfg-ha').checked?1:0,
+    mqts:$('cfg-mqts').checked?1:0,mqinsec:$('cfg-mqinsec').checked?1:0,
     mqhost:$('cfg-mqhost').value.trim(),mqpt:Number($('cfg-mqpt').value),
     mqus:$('cfg-mqus').value.trim(),mqto:Number($('cfg-mqto').value),
     hapfx:$('cfg-hapfx').value.trim()||'homeassistant'

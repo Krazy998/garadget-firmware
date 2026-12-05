@@ -68,10 +68,11 @@ public:
                 }
             }
 
-            if (std::strcmp(method_, "POST") == 0 && std::strcmp(path_, "/api/ota") == 0) {
+            if (std::strcmp(method_, "POST") == 0 &&
+                (std::strcmp(path_, "/api/ota") == 0 || std::strcmp(path_, "/api/tls/ca") == 0)) {
                 isOtaStream_ = true;
                 status_ = Status::Ready;
-                return false; // Stop reading: OTA binary body is streamed directly from socket
+                return false; // Stop reading: streaming upload body is read directly from socket
             }
 
             if (contentLen_ > kMaxJsonBody || headerEnd_ + contentLen_ >= kBufSize) {

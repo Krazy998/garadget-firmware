@@ -18,6 +18,7 @@
 #include "bcm43362_sdio.h"
 #include "bcm43362_wifi.h"
 #include "net_p1.h"
+#include "tls_p1.h"
 #include "web_server_p1.h"
 
 #include "core/alert_engine.h"
@@ -90,6 +91,9 @@ uint32_t hash_mqtt_cfg(const garadget::DeviceConfig& c) {
     mix(c.mqttPass, std::strlen(c.mqttPass));
     mix(c.haPrefix, std::strlen(c.haPrefix));
     mix(c.deviceName, std::strlen(c.deviceName));
+    const uint8_t mqTlsFlags = c.tlsFlags & (garadget::DeviceConfig::kTlsFlagMqtt |
+                                             garadget::DeviceConfig::kTlsFlagMqttInsecure);
+    mix(&mqTlsFlags, sizeof(mqTlsFlags));
     return h;
 }
 
@@ -119,7 +123,7 @@ StackType_t  g_wifi_stack[512];
 
 TaskHandle_t g_mqtt_task = nullptr;
 StaticTask_t g_mqtt_tcb;
-StackType_t  g_mqtt_stack[768];
+StackType_t  g_mqtt_stack[1152]; /* 4608 B for safe mbedTLS 3.6 MQTTS handshakes */
 
 /* Off-stack scratch buffers owned exclusively by mqtt_task (saves 560 B of task stack) */
 garadget::DeviceConfig g_mqtt_sntp_cfg_snap{};
@@ -127,7 +131,6 @@ char                   g_mqtt_alert_copy[160] = {};
 
 #define APP_LOCK()   xSemaphoreTakeRecursive(g_app_mutex, portMAX_DELAY)
 #define APP_UNLOCK() xSemaphoreGiveRecursive(g_app_mutex)
-char g_cli_json_buf[1024];
 char g_last_alert_buf[128] = "none";
 
 void mqtt_pre_io_unlock() {
@@ -213,6 +216,10 @@ void on_config_saved(void* ctx) {
         garadget_rtos::net_request_sntp_sync();
     }
     if (mqttChanged) {
+        garadget_rtos::mqtt_set_tls_options(
+            (snap.tlsFlags & garadget::DeviceConfig::kTlsFlagMqtt) != 0,
+            (snap.tlsFlags & garadget::DeviceConfig::kTlsFlagMqttInsecure) != 0,
+            snap.mqttHost);
         g_mqtt_reconfig_pending = true;
     } else {
         g_mqtt_cfg_pub_pending = true;
@@ -307,7 +314,7 @@ void update_status_led(uint32_t tick_idx, garadget::DoorStatus status, uint8_t s
 
 void print_help() {
     cdc_write(
-        "\r\nGaradget P1 — FreeRTOS Phase 3 Console\r\n"
+        "\r\nGaradget P1 — FreeRTOS Phase 4 Console\r\n"
         "Commands:\r\n"
         "  help                          Show this help\r\n"
         "  info                          Kernel, clocks, UID, heap, stacks, flash & Wi-Fi\r\n"
@@ -316,7 +323,8 @@ void print_help() {
         "  wifi join <ssid> [password]   Join Wi-Fi network & save credentials to LittleFS\r\n"
         "  wifi forget                   Disconnect & clear saved Wi-Fi credentials\r\n"
         "  net                           Show LwIP 2.2 IP, gateway, DNS, RSSI & SNTP time\r\n"
-        "  mqtt                          Show MQTT broker, state, CONNACK & TCP status\r\n"
+        "  mqtt                          Show MQTT/MQTTS broker, state, CONNACK & TLS status\r\n"
+        "  tls [regen | clear-ca]        Inspect mbedTLS 3.6 certs/ciphers or regen cert\r\n"
         "  dns <host>                    Resolve hostname via LwIP 2.2 DNS\r\n"
         "  sntp [server]                 Sync UTC/local clock via SNTPv4\r\n"
         "  status                        Door state, sensor reflection, ADC & alerts\r\n"
@@ -340,18 +348,24 @@ void print_info() {
     garadget_rtos::NetStatus ns{};
     garadget_rtos::net_get_status(&ns);
 
-    char buf[768];
+    garadget_rtos::TlsInfo ti{};
+    garadget_rtos::tls_get_info(&ti);
+
+    auto* buf = static_cast<char*>(pvPortMalloc(900));
+    if (!buf) {
+        return;
+    }
     std::snprintf(
-        buf, sizeof(buf),
-        "\r\n=== Garadget P1 (FreeRTOS Phase 3) ===\r\n"
-        "Firmware     : Garadget Local %s (FreeRTOS %s + LwIP 2.2.1)\r\n"
+        buf, 900,
+        "\r\n=== Garadget P1 (FreeRTOS Phase 4) ===\r\n"
+        "Firmware     : Garadget Local %s (FreeRTOS %s + LwIP 2.2.1 + mbedTLS 3.6.8)\r\n"
         "MCU          : STM32F205RGY6 @ %lu Hz (26 MHz HSE)\r\n"
         "Flash Base   : 0x%08lX (Particle DFU preserved at 0x08000000)\r\n"
         "Device UID   : %s\r\n"
         "SPI2 Flash   : %s (JEDEC=0x%06lX)\r\n"
         "LittleFS     : %s (%lu / %lu blocks used, cfg=%s)\r\n"
         "Wi-Fi / IP   : %s (stage=%s SSID=%.32s IP=%s MAC=%s)\r\n"
-        "Web / MQTT   : http://%s/ (pass=%s) | MQTT=%s\r\n"
+        "Web / TLS    : https://%s/ (pass=%s, TLS=%s, CA=%s) | MQTT=%s\r\n"
         "Uptime       : %lu ms\r\n"
         "Heap Free    : %u B (min ever: %u B)\r\n"
         "Stack HWM    : wdg=%u, door=%u, usb=%u, btn=%u, wifi=%u, mqtt=%u words\r\n\r\n",
@@ -373,6 +387,8 @@ void print_info() {
         ns.mac,
         ns.ip,
         g_cfg_mgr.hasAdminPassword() ? "set" : "UNSET (use 'set apass <8+>')",
+        ti.serverCertLoaded ? "ready" : "off",
+        ti.caCertLoaded ? "loaded" : "none",
         g_mqtt.isConnected() ? "CONNECTED" : (g_cfg_mgr.data().mqttEnabled ? "connecting" : "disabled"),
         static_cast<unsigned long>(now_ms()),
         static_cast<unsigned>(xPortGetFreeHeapSize()),
@@ -384,6 +400,7 @@ void print_info() {
         static_cast<unsigned>(g_wifi_task ? uxTaskGetStackHighWaterMark(g_wifi_task) : 0),
         static_cast<unsigned>(g_mqtt_task ? uxTaskGetStackHighWaterMark(g_mqtt_task) : 0));
     cdc_write(buf);
+    vPortFree(buf);
 }
 
 void print_perf() {
@@ -611,6 +628,49 @@ void handle_command(const char* cmd) {
                       static_cast<unsigned>(cfg.mqttKeepAliveSec),
                       tcpStat);
         cdc_write(buf);
+    } else if (std::strcmp(cmd, "tls") == 0) {
+        garadget_rtos::TlsInfo ti{};
+        garadget_rtos::tls_get_info(&ti);
+        APP_LOCK();
+        const uint8_t tf = g_cfg_mgr.data().tlsFlags;
+        APP_UNLOCK();
+        char buf[512];
+        std::snprintf(buf, sizeof(buf),
+                      "mbedTLS 3.6  : %s (HTTPS cert=%s, CA /ca.pem=%s)\r\n"
+                      "Flags        : MQTTS=%s (skip-verify=%s) | HTTPS-only=%s\r\n"
+                      "Cert Subject : %s\r\n"
+                      "SHA-256 FP   : %s\r\n"
+                      "Last HTTPS   : %s / %s (hs=%lu ms)\r\n"
+                      "Last MQTTS   : %s / %s\r\n",
+                      ti.ready ? "READY" : "OFF",
+                      ti.serverCertLoaded ? "loaded" : "missing",
+                      ti.caCertLoaded ? "loaded" : "none",
+                      (tf & garadget::DeviceConfig::kTlsFlagMqtt) ? "ON" : "OFF",
+                      (tf & garadget::DeviceConfig::kTlsFlagMqttInsecure) ? "ON" : "OFF",
+                      (tf & garadget::DeviceConfig::kTlsFlagHttpsOnly) ? "ON" : "OFF",
+                      ti.certSubject[0] ? ti.certSubject : "-",
+                      ti.certFingerprint[0] ? ti.certFingerprint : "-",
+                      ti.lastHttpsProto[0] ? ti.lastHttpsProto : "-",
+                      ti.lastHttpsCipher[0] ? ti.lastHttpsCipher : "-",
+                      static_cast<unsigned long>(ti.lastHttpsHsMs),
+                      ti.lastMqttsProto[0] ? ti.lastMqttsProto : "-",
+                      ti.lastMqttsCipher[0] ? ti.lastMqttsCipher : "-");
+        cdc_write(buf);
+    } else if (std::strcmp(cmd, "tls regen") == 0) {
+        cdc_write("Generating fresh ECDSA P-256 HTTPS certificate (~1s)...\r\n");
+        if (garadget_rtos::tls_regenerate_server_cert()) {
+            garadget_rtos::TlsInfo ti{};
+            garadget_rtos::tls_get_info(&ti);
+            char buf[160];
+            std::snprintf(buf, sizeof(buf), "OK! New SHA-256 FP: %s\r\n", ti.certFingerprint);
+            cdc_write(buf);
+        } else {
+            cdc_write("ERROR: certificate regeneration failed\r\n");
+        }
+    } else if (std::strcmp(cmd, "tls clear-ca") == 0) {
+        cdc_write(garadget_rtos::tls_set_ca_cert_pem(nullptr, 0)
+                      ? "Cleared /ca.pem\r\n"
+                      : "ERROR: failed to clear /ca.pem\r\n");
     } else if (std::strncmp(cmd, "dns ", 4) == 0) {
         const char* host = cmd + 4;
         char ip[16];
@@ -714,21 +774,27 @@ void handle_command(const char* cmd) {
         APP_UNLOCK();
         cdc_write(ok ? "Command accepted\r\n" : "Command rejected (busy)\r\n");
     } else if (std::strcmp(cmd, "config") == 0) {
+        auto* jsonBuf = static_cast<char*>(pvPortMalloc(1280));
+        if (!jsonBuf) {
+            cdc_write("ERROR: out of heap\r\n");
+            return;
+        }
         char uid[25];
         p1_unique_id_hex(uid);
         garadget_rtos::NetStatus ns{};
         garadget_rtos::net_get_status(&ns);
         APP_LOCK();
-        const bool ok = g_cfg_mgr.toJson(g_cli_json_buf, sizeof(g_cli_json_buf),
-                                         uid, "FreeRTOS " tskKERNEL_VERSION_NUMBER,
+        const bool ok = g_cfg_mgr.toJson(jsonBuf, 1280,
+                                         uid, "FreeRTOS-" tskKERNEL_VERSION_NUMBER,
                                          ns.ssid, ns.ip, ns.mac);
         APP_UNLOCK();
         if (ok) {
-            cdc_write(g_cli_json_buf);
+            cdc_write(jsonBuf);
             cdc_write("\r\n");
         } else {
             cdc_write("ERROR: config JSON truncated\r\n");
         }
+        vPortFree(jsonBuf);
     } else if (std::strncmp(cmd, "set ", 4) == 0) {
         const char* p = cmd + 4;
         const char* sp = std::strchr(p, ' ');
@@ -764,6 +830,10 @@ void handle_command(const char* cmd) {
                 std::snprintf(g_last_ntp_server, sizeof(g_last_ntp_server), "%s", cfgSnap.ntpServer);
                 garadget_rtos::net_request_sntp_sync();
             }
+            garadget_rtos::mqtt_set_tls_options(
+                (cfgSnap.tlsFlags & garadget::DeviceConfig::kTlsFlagMqtt) != 0,
+                (cfgSnap.tlsFlags & garadget::DeviceConfig::kTlsFlagMqttInsecure) != 0,
+                cfgSnap.mqttHost);
             g_mqtt_reconfig_pending = true;
             cdc_write(saved ? "Updated & saved to LittleFS\r\n" : "Updated (WARNING: LittleFS save failed)\r\n");
             return;
@@ -1014,6 +1084,18 @@ void mqtt_task(void* arg) {
     vTaskDelay(pdMS_TO_TICKS(800));
 
     g_wifi_mgr.cacheSystemInfo();
+    /* Initialize mbedTLS 3.6 + PSA Crypto + load/auto-generate ECDSA P-256 HTTPS cert */
+    garadget_rtos::tls_init();
+    APP_LOCK();
+    {
+        const auto& cfg = g_cfg_mgr.data();
+        garadget_rtos::mqtt_set_tls_options(
+            (cfg.tlsFlags & garadget::DeviceConfig::kTlsFlagMqtt) != 0,
+            (cfg.tlsFlags & garadget::DeviceConfig::kTlsFlagMqttInsecure) != 0,
+            cfg.mqttHost);
+    }
+    APP_UNLOCK();
+
     garadget_rtos::mqtt_set_io_yield_hooks(mqtt_pre_io_unlock, mqtt_post_io_lock);
     g_mqtt.setHooks(on_config_saved, on_system_action, nullptr);
     g_mqtt.init(now_ms());
