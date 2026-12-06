@@ -1,13 +1,13 @@
 {
-  "version": "4.1.1-beta.9",
-  "tag": "v4.1.1-beta.9",
+  "version": "4.1.2-beta.10",
+  "tag": "v4.1.2-beta.10",
   "channel": "beta",
-  "published_at": "2026-12-05T21:50:10Z",
-  "published_human": "05 Dec 2026",
+  "published_at": "2026-12-06T02:06:11Z",
+  "published_human": "06 Dec 2026",
   "signed": "ecdsa-p256",
-  "size": 575400,
-  "sha256": "31ee45a4b99b82d134bd040c20259692ad0d944bf9674da1802ae27b0f2d8077",
+  "size": 575608,
+  "sha256": "e70bf3c56f8426a71661c8f4c1fb6ea19c943d7522c4ee200061743073899a3b",
   "bin_url": "https://krazy998.github.io/garadget-firmware/ota/beta/garadget-ota.bin",
-  "release_url": "https://github.com/Krazy998/garadget-firmware/releases/tag/v4.1.1-beta.9",
-  "notes": "### SECURITY\n- drop retained MQTT commands, strict JSON/config validation, network-gated OTA confirm & A/B boot ctrl (v4.1.0)\n\n### BUG FIXES\n- smart 60s/300s trial watchdog and clarify Bootloader v2 USB DFU note (v4.1.1)\n"
+  "release_url": "https://github.com/Krazy998/garadget-firmware/releases/tag/v4.1.2-beta.10",
+  "notes": "### BUG FIXES\n- **Self-Healing MQTT Availability (`LWT`)**: Subscribe to `garadget/<name>/LWT` and immediately re-publish `\"Online\"` (retained) whenever a stale or raced `\"Offline\"` LWT arrives while connected, plus re-assert `\"Online\"` on Home Assistant `homeassistant/status = online` birth messages, **Refresh HA Discovery**, and periodic 60 s heartbeats \u2014 preventing Home Assistant entities from getting stuck `Unavailable` after a broker restart or rapid TCP reconnect while the device is online.\n- **Unique Hardware-Bound MQTT `clientId`**: Derive the MQTT 3.1.1 client ID (`<= 21` chars) from the Particle P1 hardware Device UID (`garadget-<uid12>`) instead of the door name so two Garadgets can never collide on `clientId` on the same broker.\n\n### RECENT BETA CHANGES\n- self-healing LWT availability and unique hardware clientId (v4.1.2)\n- add AGENTS.md maintainer and release guidelines [skip ci]\n"
 }
