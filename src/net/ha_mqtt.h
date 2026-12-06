@@ -35,6 +35,7 @@ public:
     void tick(uint32_t nowMs);
 
     void publishStatus(uint32_t nowMs);
+    void publishAvailability();
     void publishConfig();
     void publishAlert(const char* alertJson);
     void triggerDiscoveryRefresh();
@@ -56,6 +57,8 @@ public:
     // Returns true if an incoming retained MQTT message must be dropped (all command/setter topics;
     // Home Assistant's retained <haPrefix>/status birth message remains allowed).
     static bool shouldDropRetained(const char* topic, const char* haPrefix, bool haDiscovery, bool retained);
+    // Builds a unique MQTT 3.1.1 client ID (<= 23 chars) derived from hardware deviceId when available.
+    static void buildClientId(const char* deviceId, const char* topicId, char* out, size_t outCap);
 
 private:
     static void onConnectStatic(void* ctx);

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [4.1.2] - 2026-12-06
+
+### BUG FIXES
+- **Self-Healing MQTT Availability (`LWT`)**: Subscribe to `garadget/<name>/LWT` and immediately re-publish `"Online"` (retained) whenever a stale or raced `"Offline"` LWT arrives while connected, plus re-assert `"Online"` on Home Assistant `homeassistant/status = online` birth messages, **Refresh HA Discovery**, and periodic 60 s heartbeats — preventing Home Assistant entities from getting stuck `Unavailable` after a broker restart or rapid TCP reconnect while the device is online.
+- **Unique Hardware-Bound MQTT `clientId`**: Derive the MQTT 3.1.1 client ID (`<= 21` chars) from the Particle P1 hardware Device UID (`garadget-<uid12>`) instead of the door name so two Garadgets can never collide on `clientId` on the same broker.
+
+---
+
 ## [4.1.1] - 2026-12-06
 
 ### SECURITY & SAFETY
@@ -208,6 +216,7 @@ Garadget Local Firmware v4.0.0 replaces legacy Particle Device OS 3.3.1 from the
 ### Fixed (vs. Legacy Garadget v1.26)
 - Eliminated `sprintf` buffer overflows, MQTT heap leaks on config reload, infinite blocking TCP socket reads, unsigned integer underflow in laser reflection math, and unverified EEPROM config loads (now CRC32-protected with 60s `ApplicationWatchdog` and boot-safe `PIN_RELAY` LOW).
 
+[4.1.2]: https://github.com/Krazy998/garadget-firmware/compare/v4.1.1...v4.1.2
 [4.1.1]: https://github.com/Krazy998/garadget-firmware/compare/v4.0.1...v4.1.1
 [4.0.1]: https://github.com/Krazy998/garadget-firmware/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/Krazy998/garadget-firmware/compare/v3.4.0...v4.0.0

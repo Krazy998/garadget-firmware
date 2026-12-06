@@ -281,6 +281,17 @@ bool HaMqttBridge::shouldDropRetained(const char* topic, const char* haPrefix, b
     return true;
 }
 
+void HaMqttBridge::buildClientId(const char* deviceId, const char* topicId, char* out, size_t outCap) {
+    if (!out || outCap == 0) return;
+    if (deviceId && deviceId[0] != '\0') {
+        const size_t dlen = std::strlen(deviceId);
+        const char* suffix = (dlen > 12u) ? (deviceId + (dlen - 12u)) : deviceId;
+        std::snprintf(out, outCap, "garadget-%.12s", suffix);
+        return;
+    }
+    std::snprintf(out, outCap, "garadget-%.12s", (topicId && topicId[0] != '\0') ? topicId : "p1");
+}
+
 #if defined(PARTICLE) || defined(GARADGET_FREERTOS)
 
 void HaMqttBridge::onConnectStatic(void* ctx) {
@@ -314,17 +325,22 @@ void HaMqttBridge::reconfigure(uint32_t nowMs) {
 }
 
 void HaMqttBridge::triggerDiscoveryRefresh() {
-    if (client_.isConnected() && config_.data().haDiscovery) {
-        discoveryStep_ = 0;
+    if (client_.isConnected()) {
+        publishAvailability();
+        if (config_.data().haDiscovery) {
+            discoveryStep_ = 0;
+        }
     }
 }
 
 void HaMqttBridge::onConnected() {
     backoffMs_ = 2000;
 
+    publishAvailability();
+
     char topic[96];
     std::snprintf(topic, sizeof(topic), "garadget/%s/LWT", topicId_);
-    client_.publish(topic, "Online", true);
+    client_.subscribe(topic, 0);
 
     std::snprintf(topic, sizeof(topic), "garadget/%s/command", topicId_);
     client_.subscribe(topic, 0);
@@ -354,6 +370,19 @@ void HaMqttBridge::onConnected() {
 
 void HaMqttBridge::onMessage(const char* topic, const char* payload, size_t len, bool retained) {
     if (!topic || !payload) return;
+
+    // Self-healing availability: if the broker ever delivers a non-"Online" payload (such as a
+    // stale or raced "Offline" LWT) on our own LWT topic while connected, re-assert "Online".
+    char lwtTopic[96];
+    std::snprintf(lwtTopic, sizeof(lwtTopic), "garadget/%s/LWT", topicId_);
+    if (std::strcmp(topic, lwtTopic) == 0) {
+        if (std::strcmp(payload, "Online") != 0) {
+            Log.warn("MQTT: self-healing LWT ('%s' -> 'Online')", payload);
+            publishAvailability();
+        }
+        return;
+    }
+
     if (shouldDropRetained(topic, config_.data().haPrefix, config_.data().haDiscovery != 0, retained)) {
         Log.warn("MQTT: ignored retained message on '%s'", topic);
         return;
@@ -364,7 +393,7 @@ void HaMqttBridge::onMessage(const char* topic, const char* payload, size_t len,
         Log.info("MQTT rx: %s -> %s", topic, payload);
     }
 
-    // Home Assistant birth message -> re-publish discovery + current state
+    // Home Assistant birth message -> re-publish discovery + availability + current state
     if (config_.data().haDiscovery) {
         char haStatusTopic[64];
         const char* pfx = (config_.data().haPrefix[0] != '\0') ? config_.data().haPrefix : "homeassistant";
@@ -373,6 +402,7 @@ void HaMqttBridge::onMessage(const char* topic, const char* payload, size_t len,
             if (std::strcmp(payload, "online") == 0) {
                 Log.info("MQTT: Home Assistant online, refreshing discovery");
                 discoveryStep_ = 0;
+                publishAvailability();
                 publishStatus(millis());
                 publishConfig();
             }
@@ -482,7 +512,7 @@ void HaMqttBridge::tick(uint32_t nowMs) {
             std::snprintf(lwtTopic, sizeof(lwtTopic), "garadget/%s/LWT", topicId_);
 
             char clientId[48];
-            std::snprintf(clientId, sizeof(clientId), "garadget-%s", topicId_);
+            buildClientId(deviceId_, topicId_, clientId, sizeof(clientId));
 
             MqttClient::Options opts;
             opts.host = cfg.mqttHost;
@@ -533,10 +563,21 @@ void HaMqttBridge::tick(uint32_t nowMs) {
     bool reflDelta = (lastPublishedReflection_ == 255) ||
                      (curRefl > lastPublishedReflection_ ? (curRefl - lastPublishedReflection_) : (lastPublishedReflection_ - curRefl)) >= 5;
     bool reflShift = reflDelta && (!reflPublishCooldown_.isRunning() || reflPublishCooldown_.expired(nowMs));
-    if (periodicStatusTimer_.expired(nowMs) || reflShift) {
+    const bool periodicTick = periodicStatusTimer_.expired(nowMs);
+    if (periodicTick || reflShift) {
+        if (periodicTick) {
+            publishAvailability();
+        }
         publishStatus(nowMs);
         periodicStatusTimer_.start(nowMs, 60000);
     }
+}
+
+void HaMqttBridge::publishAvailability() {
+    if (!client_.isConnected()) return;
+    char topic[96];
+    std::snprintf(topic, sizeof(topic), "garadget/%s/LWT", topicId_);
+    client_.publish(topic, "Online", true);
 }
 
 void HaMqttBridge::publishStatus(uint32_t nowMs) {

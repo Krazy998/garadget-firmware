@@ -1273,6 +1273,17 @@ void testStrictInputAndMqttRetain() {
     // Oversized deviceName (>31) and non-ASCII mqttPass rejected
     assert(cfg.setParam("nme", "ThisDeviceNameIsWayLongerThanThirtyOneChars", ConfigScope::Full) == -1);
     assert(cfg.setParam("mqpw", "bad\x7Fpass", ConfigScope::Full) == -1);
+
+    // 4. Unique hardware-derived MQTT client ID (<= 23 chars MQTT 3.1.1 compliant)
+    char cid1[48]{}, cid2[48]{};
+    HaMqttBridge::buildClientId("0123456789abcdef11223344", "Garage", cid1, sizeof(cid1));
+    HaMqttBridge::buildClientId("0123456789abcdef55667788", "Garage", cid2, sizeof(cid2));
+    assert(std::strcmp(cid1, "garadget-cdef11223344") == 0);
+    assert(std::strcmp(cid1, cid2) != 0);
+    assert(std::strlen(cid1) <= 23);
+    HaMqttBridge::buildClientId("", "Double_Garage", cid1, sizeof(cid1));
+    assert(std::strcmp(cid1, "garadget-Double_Garag") == 0);
+    assert(std::strlen(cid1) <= 23);
 }
 
 } // namespace
