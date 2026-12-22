@@ -1,13 +1,13 @@
 {
-  "version": "4.1.2-beta.10",
-  "tag": "v4.1.2-beta.10",
+  "version": "4.2.0-beta.12",
+  "tag": "v4.2.0-beta.12",
   "channel": "beta",
-  "published_at": "2026-12-06T02:06:11Z",
-  "published_human": "06 Dec 2026",
+  "published_at": "2026-12-22T05:08:58Z",
+  "published_human": "22 Dec 2026",
   "signed": "ecdsa-p256",
-  "size": 575608,
-  "sha256": "e70bf3c56f8426a71661c8f4c1fb6ea19c943d7522c4ee200061743073899a3b",
+  "size": 581752,
+  "sha256": "97900ff68cbe6958ef76301da1b78caa7b0df03e2ea702171d2acf5244fac376",
   "bin_url": "https://krazy998.github.io/garadget-firmware/ota/beta/garadget-ota.bin",
-  "release_url": "https://github.com/Krazy998/garadget-firmware/releases/tag/v4.1.2-beta.10",
-  "notes": "### BUG FIXES\n- **Self-Healing MQTT Availability (`LWT`)**: Subscribe to `garadget/<name>/LWT` and immediately re-publish `\"Online\"` (retained) whenever a stale or raced `\"Offline\"` LWT arrives while connected, plus re-assert `\"Online\"` on Home Assistant `homeassistant/status = online` birth messages, **Refresh HA Discovery**, and periodic 60 s heartbeats \u2014 preventing Home Assistant entities from getting stuck `Unavailable` after a broker restart or rapid TCP reconnect while the device is online.\n- **Unique Hardware-Bound MQTT `clientId`**: Derive the MQTT 3.1.1 client ID (`<= 21` chars) from the Particle P1 hardware Device UID (`garadget-<uid12>`) instead of the door name so two Garadgets can never collide on `clientId` on the same broker.\n\n### RECENT BETA CHANGES\n- self-healing LWT availability and unique hardware clientId (v4.1.2)\n- add AGENTS.md maintainer and release guidelines [skip ci]\n"
+  "release_url": "https://github.com/Krazy998/garadget-firmware/releases/tag/v4.2.0-beta.12",
+  "notes": "### NEW FEATURES\n- **Expanded Home Assistant Device Registry Metadata**: Added hardware MAC connection (`cns: [[\"mac\", ...]]`), Device UID serial number (`sn`), hardware identifier (`hw: \"Particle P1 (STM32F205)\"`), and HTTPS-aware configuration URL (`cu: https://<ip>/` when HTTPS is enabled) while keeping `sw` strictly as the firmware version (`4.2.0`).\n- **Expanded Home Assistant MQTT Auto-Discovery (Zero Manual Config)**:\n  - Auto-discovers 7 additional configuration controls via `set-config` templates: **Door Motion Time** (`mtt`), **Sensor Scan Interval** (`rdt`), **Sensor Samples** (`srr`), **Relay On Time** (`rlt`), **Relay Pause** (`rlp`), **Sensor Mode** (`smode` Select: `Laser` / `Switch (NO)` / `Switch (NC)`), and **Open Timeout Alert** (`aot`).\n  - Auto-discovers **IP Address** and **Wi-Fi SSID** diagnostic sensors from existing MQTT topics.\n- **Opt-In Extended Diagnostic Telemetry (`hadiag`)**:\n  - Added an **Extended Diagnostic Telemetry** toggle under **Settings \u2192 MQTT & Home Assistant** (disabled by default to avoid unnecessary Home Assistant Recorder database growth).\n  - When enabled, publishes `garadget/<name>/diagnostics` (retained, every 60 s) and auto-discovers 8 diagnostic entities in Home Assistant: **Uptime**, **Last Reset Reason**, **NTP Synchronised**, **CPU Utilisation** (windowed 60 s delta %), **Free Heap Memory** (KiB), **Minimum Free Heap Memory** (KiB), **Flash Storage Utilisation** (%), and **Raw Optical Sensor** (ADC). Toggling it off automatically removes those entities via empty retained discovery payloads.\n- **Home Assistant Firmware Update Monitoring (REST Sensor Guide)**: Documented a ready-to-use Home Assistant `rest:` sensor configuration in `README.md` for monitoring new signed releases directly from Home Assistant while keeping the P1 100% air-gapped.\n\n### RECENT BETA CHANGES\n- expand MQTT discovery metadata, config entities & opt-in diagnostics (v4.2.0)\n- self-healing LWT availability and unique hardware clientId (v4.1.2)\n"
 }
