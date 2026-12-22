@@ -71,7 +71,8 @@ struct DeviceConfig {
     static constexpr uint8_t kTlsFlagUpdateCheckOff = 1u << 4; // upchk=0: disable online GitHub update checks (0=enabled)
     static constexpr uint8_t kTlsFlagUpdateBeta     = 1u << 5; // upbeta: 0=Stable channel, 1=Beta channel
     static constexpr uint8_t kTlsFlagOtaUnsigned    = 1u << 6; // otaunsig: allow unsigned offline manual .bin uploads
-    static constexpr uint8_t kTlsFlagMask           = 0x7Fu;
+    static constexpr uint8_t kTlsFlagHaDiag         = 1u << 7; // hadiaq: opt-in extended HA diagnostic telemetry
+    static constexpr uint8_t kTlsFlagMask           = 0xFFu;
     uint8_t tlsFlags;
 
     uint32_t crc32;

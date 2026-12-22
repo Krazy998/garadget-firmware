@@ -26,7 +26,7 @@ A complete, **100% local, cloud-free, standalone FreeRTOS V11.3.3** firmware rew
 - **ECDSA P-256 Signed Dual-Channel OTA & Automatic Rollback** — Bare-metal **8.4 KB Stage-2 Swap Bootloader** (`0x08020000`) verifies SHA-256 and swaps firmware using an external SPI2 staging slot with **automatic 2-boot rollback** and a 1-click **`Rollback to vX.Y.Z`** button in the Web UI.
 - **Software Updates Card (Stable & Beta Channels)** — Browser-assisted daily update checks against signed GitHub Pages manifests (keeps your P1 100% air-gapped on firewalled IoT VLANs!), inline release notes, **Verify & Install**, and offline manual `.bin` upload.
 - **Clean 3-Tab Web UI v2** — Fast ~17 KB gzipped responsive dashboard with Dark/Light mode: **Dashboard** (live door graphic, reflection threshold bar, activity feed), **Settings** (Network & HTTPS, MQTT & HA, Door/Sensor/LED, Alerts & Time), and **System** (live TIM5 10 kHz per-task CPU & stack profiler, heap/LittleFS telemetry, Software Updates, and recovery actions).
-- **Home Assistant Auto-Discovery** — Preserves the exact lowercase Particle Device UID so existing Home Assistant entities migrate seamlessly (5-state garage cover, reflection, ambient light, Wi-Fi RSSI, uptime/state duration, alerts, threshold slider, **Stealth Mode** LED switch, **LED Brightness** slider, and reboot button).
+- **Home Assistant Auto-Discovery** — Preserves the exact lowercase Particle Device UID and registers MAC, serial number, hardware info, HTTPS-aware admin URL, 5-state garage cover, reflection, ambient light, Wi-Fi RSSI, IP/SSID, time in state, alerts, door/sensor/relay tuning controls, **Stealth Mode** switch, **LED Brightness** slider, reboot button, plus opt-in **Extended Diagnostic Telemetry** (uptime, reset reason, NTP, CPU %, heap, flash %, raw ADC).
 - **Zero-App SoftAP Provisioning (`192.168.0.1`)** — Built-in BCM43362 SoftAP (`Garadget-XXXX`), raw-UDP DHCP server, and captive-portal DNS for initial Wi-Fi setup or local Web Admin Password recovery without USB.
 
 ---
@@ -147,9 +147,10 @@ Default topic root for Device Name `Garage`:
 
 | Topic | Direction | Payload |
 | --- | --- | --- |
-| `garadget/Garage/LWT` | Publish (retained) | `Online` / `Offline` |
+| `garadget/Garage/LWT` | Publish (retained) | `Online` / `Offline` (self-healing if overwritten while connected) |
 | `garadget/Garage/status` | Publish (retained) | `{"status":"closed","time":"5m","sensor":84,"bright":40,"signal":-58,"ip":"192.168.1.50"}` |
 | `garadget/Garage/config` | Publish (retained) | JSON config (passwords redacted) |
+| `garadget/Garage/diagnostics` | Publish (retained, opt-in) | `{"uptime":14400,"reset":"SW_RESET","ntp":true,"cpu":0.5,"heap_free":33.2,"heap_min":30.7,"flash_pct":6.2,"raw_adc":2913}` *(every 60 s when **Extended Diagnostic Telemetry** is enabled)* |
 | `garadget/Garage/alert` | Publish | `{"name":"Garage","type":"timeout","data":"20m"}` |
 | `garadget/Garage/command` | Subscribe | `open`, `close`, `stop`, `toggle`, `get-status`, `get-config`, `reboot`, `refresh-discovery` |
 | `garadget/Garage/set-config` | Subscribe | JSON or `key=val\|key=val` (operational keys only) |
@@ -157,6 +158,33 @@ Default topic root for Device Name `Garage`:
 | `garadget/Garage/set-stealth` | Subscribe | `ON` / `OFF` |
 | `garadget/Garage/set-led-brightness` | Subscribe | Integer `0`–`100` |
 | `homeassistant/status` | Subscribe | Re-publishes discovery on HA `online` birth message |
+
+### Monitoring Firmware Updates in Home Assistant (REST Sensor)
+The Garadget P1 intentionally does **not** perform outbound GitHub update checks or expose an on-device MQTT `update` install entity:
+- **Air-Gapped IoT VLAN Design**: The P1 requires zero outbound internet access; all online checks and signed binary fetches run through your browser or LAN host.
+- **128 KB SRAM & 4 KB TLS Record Budget**: Keeping mbedTLS buffers at `4 KB` alongside MQTTS and HTTPS leaves ~34 KB free heap; GitHub Pages / Fastly CDN sends `16 KB` TLS records that exceed that budget.
+- **Public Root CA Maintenance & Flash Storage**: Embedding and maintaining rotating public Root CA bundles for internet CDNs would consume limited internal Flash and risk breaking whenever upstream CAs rotate.
+
+If you want update notifications directly inside Home Assistant, add this `rest:` sensor to your Home Assistant `configuration.yaml` (Home Assistant itself already has full internet access and an up-to-date CA store; switch `stable` to `beta` to track the Beta channel):
+
+```yaml
+rest:
+  - resource: https://krazy998.github.io/garadget-firmware/ota/stable/latest.json
+    scan_interval: 21600 # Check every 6 hours
+    sensor:
+      - name: "Garadget Latest Firmware"
+        unique_id: garadget_latest_firmware_stable
+        value_template: "{{ value_json.version }}"
+        icon: mdi:package-up
+        json_attributes:
+          - tag
+          - channel
+          - published_human
+          - release_url
+          - notes
+```
+
+You can then compare `states('sensor.garadget_latest_firmware')` against your Garadget device's installed version (`device_attr('cover.<your_door>', 'sw_version')`) in a Home Assistant template or notification automation, and click the device's **Visit** link in Home Assistant to open the Web UI and run **Verify & Install**.
 
 </details>
 

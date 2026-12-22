@@ -27,12 +27,14 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
                                          const char* topicId,
                                          const char* ipStr,
                                          char* outTopic, size_t topicCap,
-                                         char* outPayload, size_t payloadCap) {
-    if (entityIndex >= kDiscoveryEntityCount || !outTopic || !outPayload) return false;
+                                         char* outPayload, size_t payloadCap,
+                                         const char* macStr) {
+    if (entityIndex >= kDiscoveryEntityCount || !outTopic || !outPayload || payloadCap == 0) return false;
 
     const char* prefix = (cfg.haPrefix[0] != '\0') ? cfg.haPrefix : "homeassistant";
     const char* devName = (cfg.deviceName[0] != '\0') ? cfg.deviceName : "Garadget";
     const char* uidBase = (deviceId && deviceId[0] != '\0') ? deviceId : topicId;
+    const bool extDiag = (cfg.tlsFlags & DeviceConfig::kTlsFlagHaDiag) != 0;
 
     char baseTopic[64];
     std::snprintf(baseTopic, sizeof(baseTopic), "garadget/%s", topicId);
@@ -41,12 +43,16 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
     std::snprintf(availTopic, sizeof(availTopic), "%s/LWT", baseTopic);
     char stateTopic[80];
     std::snprintf(stateTopic, sizeof(stateTopic), "%s/status", baseTopic);
+    char diagTopic[80];
+    std::snprintf(diagTopic, sizeof(diagTopic), "%s/diagnostics", baseTopic);
     char cmdTopic[80];
     std::snprintf(cmdTopic, sizeof(cmdTopic), "%s/command", baseTopic);
     char alertTopic[80];
     std::snprintf(alertTopic, sizeof(alertTopic), "%s/alert", baseTopic);
     char cfgTopic[80];
     std::snprintf(cfgTopic, sizeof(cfgTopic), "%s/config", baseTopic);
+    char setCfgTopic[80];
+    std::snprintf(setCfgTopic, sizeof(setCfgTopic), "%s/set-config", baseTopic);
     char threshCmdTopic[80];
     std::snprintf(threshCmdTopic, sizeof(threshCmdTopic), "%s/set-threshold", baseTopic);
     char stealthCmdTopic[96];
@@ -57,7 +63,8 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
     char uid[64];
     char cfgUrl[48];
     if (ipStr && ipStr[0] != '\0' && std::strcmp(ipStr, "0.0.0.0") != 0) {
-        std::snprintf(cfgUrl, sizeof(cfgUrl), "http://%s/", ipStr);
+        const bool httpsOn = (cfg.tlsFlags & DeviceConfig::kTlsFlagHttpsEnable) != 0;
+        std::snprintf(cfgUrl, sizeof(cfgUrl), "%s://%s/", httpsOn ? "https" : "http", ipStr);
     } else {
         cfgUrl[0] = '\0';
     }
@@ -71,13 +78,46 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
             w.keyString("name", devName);
             w.keyString("mf", kManufacturer);
             w.keyString("mdl", kModelName);
+            w.keyString("hw", "Particle P1 (STM32F205)");
             w.keyString("sw", kFirmwareVersion);
+            if (deviceId && deviceId[0] != '\0') {
+                w.keyString("sn", deviceId);
+            }
+            if (macStr && macStr[0] != '\0' && std::strcmp(macStr, "00:00:00:00:00:00") != 0) {
+                w.keyArray("cns");
+                w.beginArray();
+                w.stringValue("mac");
+                w.stringValue(macStr);
+                w.endArray();
+                w.endArray();
+            }
             if (cfgUrl[0] != '\0') {
                 w.keyString("cu", cfgUrl);
             }
         }
         w.endObject();
     };
+
+    auto writeAvail = [&](JsonWriter& w) {
+        w.keyString("avty_t", availTopic);
+        w.keyString("pl_avail", "Online");
+        w.keyString("pl_not_avail", "Offline");
+    };
+
+    /* When Extended Diagnostic Telemetry (hadiag) is OFF, emit empty retained payloads on
+     * indices 19..26 so Home Assistant cleanly removes any previously registered entities. */
+    if (entityIndex >= kCoreEntityCount && !extDiag) {
+        static const char* const kDiagComp[] = {
+            "sensor", "sensor", "binary_sensor", "sensor", "sensor", "sensor", "sensor", "sensor"
+        };
+        static const char* const kDiagSuffix[] = {
+            "uptime", "reset_reason", "ntp_sync", "cpu", "heap_free", "heap_min", "flash_used", "raw_adc"
+        };
+        const uint8_t dIdx = static_cast<uint8_t>(entityIndex - kCoreEntityCount);
+        std::snprintf(outTopic, topicCap, "%s/%s/%s_%s/config", prefix, kDiagComp[dIdx], uidBase, kDiagSuffix[dIdx]);
+        outPayload[0] = '\0';
+        return true;
+    }
 
     JsonWriter w(outPayload, payloadCap);
     w.beginObject();
@@ -253,9 +293,292 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
             w.keyString("unit_of_meas", "%");
             w.keyString("ent_cat", "config");
             w.keyString("ic", "mdi:brightness-6");
-            w.keyString("avty_t", availTopic);
-            w.keyString("pl_avail", "Online");
-            w.keyString("pl_not_avail", "Offline");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 10: // Door Motion Time (ms)
+            std::snprintf(outTopic, topicCap, "%s/number/%s_motion_time/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_motion_time", uidBase);
+            w.keyString("name", "Door Motion Time");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", cfgTopic);
+            w.keyString("val_tpl", "{{ value_json.mtt }}");
+            w.keyString("cmd_t", setCfgTopic);
+            w.keyString("cmd_tpl", "mtt={{ value | int }}");
+            w.keyInt("min", static_cast<int32_t>(kMinMotionTimeMs));
+            w.keyInt("max", static_cast<int32_t>(kMaxMotionTimeMs));
+            w.keyInt("step", 500);
+            w.keyString("mode", "box");
+            w.keyString("unit_of_meas", "ms");
+            w.keyString("ent_cat", "config");
+            w.keyString("ic", "mdi:timer-sand");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 11: // Sensor Scan Interval (ms)
+            std::snprintf(outTopic, topicCap, "%s/number/%s_scan_interval/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_scan_interval", uidBase);
+            w.keyString("name", "Sensor Scan Interval");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", cfgTopic);
+            w.keyString("val_tpl", "{{ value_json.rdt }}");
+            w.keyString("cmd_t", setCfgTopic);
+            w.keyString("cmd_tpl", "rdt={{ value | int }}");
+            w.keyInt("min", kMinReadIntervalMs);
+            w.keyInt("max", kMaxReadIntervalMs);
+            w.keyInt("step", 100);
+            w.keyString("mode", "box");
+            w.keyString("unit_of_meas", "ms");
+            w.keyString("ent_cat", "config");
+            w.keyString("ic", "mdi:radar");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 12: // Sensor Samples
+            std::snprintf(outTopic, topicCap, "%s/number/%s_sensor_samples/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_sensor_samples", uidBase);
+            w.keyString("name", "Sensor Samples");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", cfgTopic);
+            w.keyString("val_tpl", "{{ value_json.srr }}");
+            w.keyString("cmd_t", setCfgTopic);
+            w.keyString("cmd_tpl", "srr={{ value | int }}");
+            w.keyInt("min", kMinSensorReads);
+            w.keyInt("max", kMaxSensorReads);
+            w.keyInt("step", 1);
+            w.keyString("mode", "box");
+            w.keyString("ent_cat", "config");
+            w.keyString("ic", "mdi:counter");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 13: // Relay On Time (ms)
+            std::snprintf(outTopic, topicCap, "%s/number/%s_relay_on_time/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_relay_on_time", uidBase);
+            w.keyString("name", "Relay On Time");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", cfgTopic);
+            w.keyString("val_tpl", "{{ value_json.rlt }}");
+            w.keyString("cmd_t", setCfgTopic);
+            w.keyString("cmd_tpl", "rlt={{ value | int }}");
+            w.keyInt("min", kMinRelayOnMs);
+            w.keyInt("max", kMaxRelayOnMs);
+            w.keyInt("step", 10);
+            w.keyString("mode", "box");
+            w.keyString("unit_of_meas", "ms");
+            w.keyString("ent_cat", "config");
+            w.keyString("ic", "mdi:electric-switch");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 14: // Relay Pause (ms)
+            std::snprintf(outTopic, topicCap, "%s/number/%s_relay_pause/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_relay_pause", uidBase);
+            w.keyString("name", "Relay Pause");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", cfgTopic);
+            w.keyString("val_tpl", "{{ value_json.rlp }}");
+            w.keyString("cmd_t", setCfgTopic);
+            w.keyString("cmd_tpl", "rlp={{ value | int }}");
+            w.keyInt("min", kMinRelayPauseMs);
+            w.keyInt("max", kMaxRelayPauseMs);
+            w.keyInt("step", 50);
+            w.keyString("mode", "box");
+            w.keyString("unit_of_meas", "ms");
+            w.keyString("ent_cat", "config");
+            w.keyString("ic", "mdi:pause-circle-outline");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 15: // Sensor Mode Select
+            std::snprintf(outTopic, topicCap, "%s/select/%s_sensor_mode/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_sensor_mode", uidBase);
+            w.keyString("name", "Sensor Mode");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", cfgTopic);
+            w.keyString("val_tpl", "{{ ['Laser','Switch (NO)','Switch (NC)'][value_json.smode] }}");
+            w.keyString("cmd_t", setCfgTopic);
+            w.keyString("cmd_tpl", "smode={{ {'Laser':0,'Switch (NO)':1,'Switch (NC)':2}[value] }}");
+            w.keyArray("options");
+            w.stringValue("Laser");
+            w.stringValue("Switch (NO)");
+            w.stringValue("Switch (NC)");
+            w.endArray();
+            w.keyString("ent_cat", "config");
+            w.keyString("ic", "mdi:ray-start-arrow");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 16: // Open Timeout Alert (s)
+            std::snprintf(outTopic, topicCap, "%s/number/%s_open_timeout/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_open_timeout", uidBase);
+            w.keyString("name", "Open Timeout Alert");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", cfgTopic);
+            w.keyString("val_tpl", "{{ value_json.aot }}");
+            w.keyString("cmd_t", setCfgTopic);
+            w.keyString("cmd_tpl", "aot={{ value | int }}");
+            w.keyInt("min", 0);
+            w.keyInt("max", kMaxAlertTimeoutSec);
+            w.keyInt("step", 60);
+            w.keyString("mode", "box");
+            w.keyString("unit_of_meas", "s");
+            w.keyString("ent_cat", "config");
+            w.keyString("ic", "mdi:clock-alert-outline");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 17: // IP Address (existing status.ip)
+            std::snprintf(outTopic, topicCap, "%s/sensor/%s_ip/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_ip", uidBase);
+            w.keyString("name", "IP Address");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", stateTopic);
+            w.keyString("val_tpl", "{{ value_json.ip }}");
+            w.keyString("ent_cat", "diagnostic");
+            w.keyString("ic", "mdi:ip-network");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 18: // Wi-Fi SSID (existing config.ssid)
+            std::snprintf(outTopic, topicCap, "%s/sensor/%s_ssid/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_ssid", uidBase);
+            w.keyString("name", "Wi-Fi SSID");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", cfgTopic);
+            w.keyString("val_tpl", "{{ value_json.ssid }}");
+            w.keyString("ent_cat", "diagnostic");
+            w.keyString("ic", "mdi:wifi");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 19: // Opt-in Extended Diagnostic: Uptime (s)
+            std::snprintf(outTopic, topicCap, "%s/sensor/%s_uptime/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_uptime", uidBase);
+            w.keyString("name", "Uptime");
+            w.keyString("uniq_id", uid);
+            w.keyString("dev_cla", "duration");
+            w.keyString("stat_t", diagTopic);
+            w.keyString("val_tpl", "{{ value_json.uptime }}");
+            w.keyString("unit_of_meas", "s");
+            w.keyString("stat_cla", "total_increasing");
+            w.keyString("ent_cat", "diagnostic");
+            w.keyString("ic", "mdi:clock-check-outline");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 20: // Opt-in Extended Diagnostic: Last Reset Reason
+            std::snprintf(outTopic, topicCap, "%s/sensor/%s_reset_reason/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_reset_reason", uidBase);
+            w.keyString("name", "Last Reset Reason");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", diagTopic);
+            w.keyString("val_tpl", "{{ value_json.reset }}");
+            w.keyString("ent_cat", "diagnostic");
+            w.keyString("ic", "mdi:restart-alert");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 21: // Opt-in Extended Diagnostic: NTP Synchronisation
+            std::snprintf(outTopic, topicCap, "%s/binary_sensor/%s_ntp_sync/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_ntp_sync", uidBase);
+            w.keyString("name", "NTP Synchronised");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", diagTopic);
+            w.keyString("val_tpl", "{{ 'ON' if value_json.ntp else 'OFF' }}");
+            w.keyString("pl_on", "ON");
+            w.keyString("pl_off", "OFF");
+            w.keyString("ent_cat", "diagnostic");
+            w.keyString("ic", "mdi:clock-sync");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 22: // Opt-in Extended Diagnostic: CPU Utilisation (%)
+            std::snprintf(outTopic, topicCap, "%s/sensor/%s_cpu/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_cpu", uidBase);
+            w.keyString("name", "CPU Utilisation");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", diagTopic);
+            w.keyString("val_tpl", "{{ value_json.cpu }}");
+            w.keyString("unit_of_meas", "%");
+            w.keyString("stat_cla", "measurement");
+            w.keyString("ent_cat", "diagnostic");
+            w.keyString("ic", "mdi:cpu-32-bit");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 23: // Opt-in Extended Diagnostic: Free Heap Memory (KiB)
+            std::snprintf(outTopic, topicCap, "%s/sensor/%s_heap_free/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_heap_free", uidBase);
+            w.keyString("name", "Free Heap Memory");
+            w.keyString("uniq_id", uid);
+            w.keyString("dev_cla", "data_size");
+            w.keyString("stat_t", diagTopic);
+            w.keyString("val_tpl", "{{ value_json.heap_free }}");
+            w.keyString("unit_of_meas", "KiB");
+            w.keyString("stat_cla", "measurement");
+            w.keyString("ent_cat", "diagnostic");
+            w.keyString("ic", "mdi:memory");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 24: // Opt-in Extended Diagnostic: Minimum Free Heap Memory (KiB)
+            std::snprintf(outTopic, topicCap, "%s/sensor/%s_heap_min/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_heap_min", uidBase);
+            w.keyString("name", "Minimum Free Heap Memory");
+            w.keyString("uniq_id", uid);
+            w.keyString("dev_cla", "data_size");
+            w.keyString("stat_t", diagTopic);
+            w.keyString("val_tpl", "{{ value_json.heap_min }}");
+            w.keyString("unit_of_meas", "KiB");
+            w.keyString("stat_cla", "measurement");
+            w.keyString("ent_cat", "diagnostic");
+            w.keyString("ic", "mdi:memory");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 25: // Opt-in Extended Diagnostic: Flash Storage Utilisation (%)
+            std::snprintf(outTopic, topicCap, "%s/sensor/%s_flash_used/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_flash_used", uidBase);
+            w.keyString("name", "Flash Storage Utilisation");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", diagTopic);
+            w.keyString("val_tpl", "{{ value_json.flash_pct }}");
+            w.keyString("unit_of_meas", "%");
+            w.keyString("stat_cla", "measurement");
+            w.keyString("ent_cat", "diagnostic");
+            w.keyString("ic", "mdi:chip");
+            writeAvail(w);
+            writeDeviceBlock(w, false);
+            break;
+
+        case 26: // Opt-in Extended Diagnostic: Raw Optical Sensor Reading (ADC)
+            std::snprintf(outTopic, topicCap, "%s/sensor/%s_raw_adc/config", prefix, uidBase);
+            std::snprintf(uid, sizeof(uid), "%s_raw_adc", uidBase);
+            w.keyString("name", "Raw Optical Sensor");
+            w.keyString("uniq_id", uid);
+            w.keyString("stat_t", diagTopic);
+            w.keyString("val_tpl", "{{ value_json.raw_adc }}");
+            w.keyString("stat_cla", "measurement");
+            w.keyString("ent_cat", "diagnostic");
+            w.keyString("ic", "mdi:sine-wave");
+            writeAvail(w);
             writeDeviceBlock(w, false);
             break;
 
@@ -263,6 +586,25 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
             return false;
     }
 
+    w.endObject();
+    return !w.truncated();
+}
+
+bool HaMqttBridge::buildDiagnosticsPayload(const SystemDiagnostics& diag,
+                                           char* outPayload, size_t payloadCap) {
+    if (!outPayload || payloadCap == 0) return false;
+    JsonWriter w(outPayload, payloadCap);
+    w.beginObject();
+    w.keyUInt("uptime", diag.uptimeSec);
+    w.keyString("reset", diag.resetReason[0] ? diag.resetReason : "UNKNOWN");
+    w.keyBool("ntp", diag.ntpSynced);
+    w.keyTenths("cpu", diag.cpuTenthsPct);
+    const uint32_t heapFreeTenthsKiB = (diag.heapFreeBytes * 10u + 512u) / 1024u;
+    const uint32_t heapMinTenthsKiB  = (diag.heapMinBytes  * 10u + 512u) / 1024u;
+    w.keyTenths("heap_free", heapFreeTenthsKiB);
+    w.keyTenths("heap_min", heapMinTenthsKiB);
+    w.keyTenths("flash_pct", diag.flashTenthsPct);
+    w.keyUInt("raw_adc", diag.rawAdc);
     w.endObject();
     return !w.truncated();
 }
@@ -329,6 +671,7 @@ void HaMqttBridge::triggerDiscoveryRefresh() {
         publishAvailability();
         if (config_.data().haDiscovery) {
             discoveryStep_ = 0;
+            publishDiagnostics();
         }
     }
 }
@@ -366,6 +709,7 @@ void HaMqttBridge::onConnected() {
 
     publishStatus(millis());
     publishConfig();
+    publishDiagnostics();
 }
 
 void HaMqttBridge::onMessage(const char* topic, const char* payload, size_t len, bool retained) {
@@ -405,6 +749,7 @@ void HaMqttBridge::onMessage(const char* topic, const char* payload, size_t len,
                 publishAvailability();
                 publishStatus(millis());
                 publishConfig();
+                publishDiagnostics();
             }
             return;
         }
@@ -546,11 +891,13 @@ void HaMqttBridge::tick(uint32_t nowMs) {
     // Staggered Home Assistant Discovery publication (1 entity per tick)
     if (cfg.haDiscovery && discoveryStep_ < kDiscoveryEntityCount) {
         char discTopic[128];
-        static char discPayload[768];
+        static char discPayload[896];
         char ipStr[20];
+        char macStr[24];
         wifi_.formatIp(ipStr, sizeof(ipStr));
+        wifi_.formatMac(macStr, sizeof(macStr));
         if (buildDiscoveryPayload(discoveryStep_, cfg, deviceId_, topicId_, ipStr,
-                                  discTopic, sizeof(discTopic), discPayload, sizeof(discPayload))) {
+                                  discTopic, sizeof(discTopic), discPayload, sizeof(discPayload), macStr)) {
             client_.publish(discTopic, discPayload, true);
         } else {
             Log.warn("MQTT: HA discovery payload %u truncated, skipped", static_cast<unsigned>(discoveryStep_));
@@ -567,10 +914,31 @@ void HaMqttBridge::tick(uint32_t nowMs) {
     if (periodicTick || reflShift) {
         if (periodicTick) {
             publishAvailability();
+            publishDiagnostics();
         }
         publishStatus(nowMs);
         periodicStatusTimer_.start(nowMs, 60000);
     }
+}
+
+void HaMqttBridge::publishDiagnostics() {
+    if (!client_.isConnected()) return;
+    if (!config_.data().haDiscovery ||
+        (config_.data().tlsFlags & DeviceConfig::kTlsFlagHaDiag) == 0) {
+        return;
+    }
+    if (!diagProvider_) return;
+    SystemDiagnostics diag{};
+    if (!diagProvider_(diag, diagCtx_)) return;
+
+    char topic[96];
+    std::snprintf(topic, sizeof(topic), "garadget/%s/diagnostics", topicId_);
+    char payload[256];
+    if (!buildDiagnosticsPayload(diag, payload, sizeof(payload))) {
+        Log.warn("MQTT: diagnostics JSON truncated, skipped publish");
+        return;
+    }
+    client_.publish(topic, payload, true);
 }
 
 void HaMqttBridge::publishAvailability() {

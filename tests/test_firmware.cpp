@@ -621,25 +621,93 @@ void testMqttAndHaDiscovery() {
     cfgMgr.resetDefaults();
     cfgMgr.setParam("nme", "Garage");
     char topic[128];
-    char payload[768];
+    char payload[896];
 
+    // With hadiaq=0 (default): core entities 0..18 publish full JSON; extended 19..26 emit empty removal payloads
     for (uint8_t i = 0; i < HaMqttBridge::kDiscoveryEntityCount; ++i) {
         bool ok = HaMqttBridge::buildDiscoveryPayload(
             i, cfgMgr.data(), "1a2b3c4d", "Garage", "192.168.1.77",
-            topic, sizeof(topic), payload, sizeof(payload));
+            topic, sizeof(topic), payload, sizeof(payload), "AA:BB:CC:DD:EE:FF");
         assert(ok);
         assert(std::strncmp(topic, "homeassistant/", 14) == 0);
-        assert(std::strstr(payload, "\"avty_t\":\"garadget/Garage/LWT\"") != nullptr);
+        if (i < HaMqttBridge::kCoreEntityCount) {
+            assert(std::strstr(payload, "\"avty_t\":\"garadget/Garage/LWT\"") != nullptr);
+        } else {
+            assert(payload[0] == '\0');
+        }
     }
 
-    // Verify cover entity specifics (index 0)
+    // Verify cover entity specifics & expanded device metadata (index 0)
     assert(HaMqttBridge::buildDiscoveryPayload(
         0, cfgMgr.data(), "1a2b3c4d", "Garage", "192.168.1.77",
-        topic, sizeof(topic), payload, sizeof(payload)));
+        topic, sizeof(topic), payload, sizeof(payload), "AA:BB:CC:DD:EE:FF"));
     assert(std::strcmp(topic, "homeassistant/cover/1a2b3c4d_door/config") == 0);
     assert(std::strstr(payload, "\"dev_cla\":\"garage\"") != nullptr);
     assert(std::strstr(payload, "\"cu\":\"http://192.168.1.77/\"") != nullptr);
+    assert(std::strstr(payload, "\"sn\":\"1a2b3c4d\"") != nullptr);
+    assert(std::strstr(payload, "\"hw\":\"Particle P1 (STM32F205)\"") != nullptr);
+    assert(std::strstr(payload, "\"cns\":[[\"mac\",\"AA:BB:CC:DD:EE:FF\"]]") != nullptr);
+    char expectedSw[32];
+    std::snprintf(expectedSw, sizeof(expectedSw), "\"sw\":\"%s\"", kFirmwareVersion);
+    assert(std::strstr(payload, expectedSw) != nullptr);
     assert(std::strstr(payload, "\"stat_stopped\":\"stopped\"") != nullptr);
+
+    // Verify HTTPS configuration URL & opt-in extended diagnostic telemetry (hadiag=1)
+    assert(cfgMgr.setParam("hadiag", "1", ConfigScope::Operational) == -1); // Blocked over MQTT
+    assert(cfgMgr.setParam("hadiag", "1", ConfigScope::Full) == 1);
+    assert(cfgMgr.setParam("htps", "1", ConfigScope::Full) == 1);
+    for (uint8_t i = 0; i < HaMqttBridge::kDiscoveryEntityCount; ++i) {
+        bool ok = HaMqttBridge::buildDiscoveryPayload(
+            i, cfgMgr.data(), "1a2b3c4d", "Garage", "192.168.1.77",
+            topic, sizeof(topic), payload, sizeof(payload), "AA:BB:CC:DD:EE:FF");
+        assert(ok);
+        assert(std::strstr(payload, "\"avty_t\":\"garadget/Garage/LWT\"") != nullptr);
+    }
+    assert(HaMqttBridge::buildDiscoveryPayload(
+        0, cfgMgr.data(), "1a2b3c4d", "Garage", "192.168.1.77",
+        topic, sizeof(topic), payload, sizeof(payload), "AA:BB:CC:DD:EE:FF"));
+    assert(std::strstr(payload, "\"cu\":\"https://192.168.1.77/\"") != nullptr);
+
+    // Verify new config & extended diagnostics entities (e.g. Sensor Mode Select #15, Uptime #19, NTP #21)
+    assert(HaMqttBridge::buildDiscoveryPayload(
+        15, cfgMgr.data(), "1a2b3c4d", "Garage", "192.168.1.77",
+        topic, sizeof(topic), payload, sizeof(payload)));
+    assert(std::strcmp(topic, "homeassistant/select/1a2b3c4d_sensor_mode/config") == 0);
+    assert(std::strstr(payload, "\"cmd_t\":\"garadget/Garage/set-config\"") != nullptr);
+    assert(std::strstr(payload, "\"Switch (NO)\"") != nullptr);
+
+    assert(HaMqttBridge::buildDiscoveryPayload(
+        19, cfgMgr.data(), "1a2b3c4d", "Garage", "192.168.1.77",
+        topic, sizeof(topic), payload, sizeof(payload)));
+    assert(std::strcmp(topic, "homeassistant/sensor/1a2b3c4d_uptime/config") == 0);
+    assert(std::strstr(payload, "\"stat_t\":\"garadget/Garage/diagnostics\"") != nullptr);
+    assert(std::strstr(payload, "\"dev_cla\":\"duration\"") != nullptr);
+
+    assert(HaMqttBridge::buildDiscoveryPayload(
+        21, cfgMgr.data(), "1a2b3c4d", "Garage", "192.168.1.77",
+        topic, sizeof(topic), payload, sizeof(payload)));
+    assert(std::strcmp(topic, "homeassistant/binary_sensor/1a2b3c4d_ntp_sync/config") == 0);
+
+    // Verify diagnostics JSON builder
+    SystemDiagnostics diag{};
+    diag.uptimeSec      = 14400;
+    diag.cpuTenthsPct   = 5;
+    diag.heapFreeBytes  = 34040;
+    diag.heapMinBytes   = 31424;
+    diag.flashTenthsPct = 62;
+    diag.rawAdc         = 2913;
+    diag.ntpSynced      = true;
+    std::snprintf(diag.resetReason, sizeof(diag.resetReason), "SW_RESET");
+    char diagJson[256];
+    assert(HaMqttBridge::buildDiagnosticsPayload(diag, diagJson, sizeof(diagJson)));
+    assert(std::strstr(diagJson, "\"uptime\":14400") != nullptr);
+    assert(std::strstr(diagJson, "\"reset\":\"SW_RESET\"") != nullptr);
+    assert(std::strstr(diagJson, "\"ntp\":true") != nullptr);
+    assert(std::strstr(diagJson, "\"cpu\":0.5") != nullptr);
+    assert(std::strstr(diagJson, "\"heap_free\":33.2") != nullptr);
+    assert(std::strstr(diagJson, "\"heap_min\":30.7") != nullptr);
+    assert(std::strstr(diagJson, "\"flash_pct\":6.2") != nullptr);
+    assert(std::strstr(diagJson, "\"raw_adc\":2913") != nullptr);
 
     // Verify Stealth Mode Switch (index 8) & LED Brightness Number (index 9)
     assert(HaMqttBridge::buildDiscoveryPayload(
@@ -1135,6 +1203,7 @@ void testHttpRequestParser() {
     assert(tlsCfg.setParam("upchk", "0", ConfigScope::Operational) == -1);
     assert(tlsCfg.setParam("upbeta", "1", ConfigScope::Operational) == -1);
     assert(tlsCfg.setParam("otaunsig", "1", ConfigScope::Operational) == -1);
+    assert(tlsCfg.setParam("hadiag", "1", ConfigScope::Operational) == -1);
     assert(tlsCfg.setParam("mqts", "1", ConfigScope::Full) == 1);
     assert(tlsCfg.setParam("mqinsec", "1", ConfigScope::Full) == 1);
     assert(tlsCfg.setParam("htps", "1", ConfigScope::Full) == 1);
@@ -1142,6 +1211,7 @@ void testHttpRequestParser() {
     assert(tlsCfg.setParam("upchk", "0", ConfigScope::Full) == 1);
     assert(tlsCfg.setParam("upbeta", "1", ConfigScope::Full) == 1);
     assert(tlsCfg.setParam("otaunsig", "1", ConfigScope::Full) == 1);
+    assert(tlsCfg.setParam("hadiag", "1", ConfigScope::Full) == 1);
     assert(tlsCfg.setParam("mqts", "2", ConfigScope::Full) == -1);
     assert(tlsCfg.data().tlsFlags == DeviceConfig::kTlsFlagMask);
     assert(tlsCfg.validate());

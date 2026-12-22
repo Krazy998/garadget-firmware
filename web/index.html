@@ -404,8 +404,12 @@ tr:last-child td{border-bottom:none}.num{text-align:right}
           <label class="sw"><input type="checkbox" id="cfg-mqtt"><span class="sw-slider"></span></label>
         </div>
         <div class="switch-row">
-          <div class="sw-txt"><strong>Home Assistant Auto-Discovery</strong><span>Registers cover, sensors, stealth switch &amp; LED brightness</span></div>
-          <label class="sw"><input type="checkbox" id="cfg-ha"><span class="sw-slider"></span></label>
+          <div class="sw-txt"><strong>Home Assistant Auto-Discovery</strong><span>Registers cover, sensors, config controls &amp; LED brightness</span></div>
+          <label class="sw"><input type="checkbox" id="cfg-ha" onchange="syncHaDiagUi()"><span class="sw-slider"></span></label>
+        </div>
+        <div class="switch-row" id="haDiagRow">
+          <div class="sw-txt"><strong>Extended Diagnostic Telemetry</strong><span>Publishes uptime, reset reason, NTP, CPU, heap, flash &amp; raw ADC every 60s. Note: increases Home Assistant database usage.</span></div>
+          <label class="sw"><input type="checkbox" id="cfg-hadiag"><span class="sw-slider"></span></label>
         </div>
 
         <div class="grid2" style="margin-top:12px">
@@ -869,6 +873,7 @@ async function loadConfig(){
     $('cfg-ledb').value=(c.ledb!==undefined?c.ledb:100);$('ledbLbl').textContent=$('cfg-ledb').value+'%';
     $('cfg-ans').value=minToTime(c.ans||0);$('cfg-ane').value=minToTime(c.ane||0);
     $('cfg-mqtt').checked=!!c.mqtt;$('cfg-ha').checked=!!c.ha;
+    $('cfg-hadiag').checked=!!c.hadiag;syncHaDiagUi();
     $('cfg-mqts').checked=!!c.mqts;$('cfg-mqinsec').checked=!!c.mqinsec;
     $('cfg-htps').checked=!!c.htps;$('cfg-htpo').checked=!!c.htpo;
     $('cfg-upchk').checked=(c.upchk===undefined)?true:!!c.upchk;
@@ -902,13 +907,18 @@ function saveAlertCfg(){
   let aev=0;document.querySelectorAll('#aevBits input').forEach(cb=>{if(cb.checked)aev|=(1<<+cb.dataset.bit);});
   savePatch({aev,aot:+$('cfg-aot').value,ans:timeToMin($('cfg-ans').value),ane:timeToMin($('cfg-ane').value),tzo:$('cfg-tzo').value.trim(),ntp:$('cfg-ntp').value.trim()},'Alert & time settings saved');
 }
+function syncHaDiagUi(){
+  const haOn=$('cfg-ha').checked;
+  $('cfg-hadiag').disabled=!haOn;
+  $('haDiagRow').style.opacity=haOn?'1':'.5';
+}
 function onMqtsToggle(){
   const pt=$('cfg-mqpt');
   if($('cfg-mqts').checked&&pt.value==='1883')pt.value='8883';
   if(!$('cfg-mqts').checked&&pt.value==='8883')pt.value='1883';
 }
 function saveMqttCfg(){
-  const p={mqtt:$('cfg-mqtt').checked?1:0,ha:$('cfg-ha').checked?1:0,mqhost:$('cfg-mqhost').value.trim(),mqpt:+$('cfg-mqpt').value,mqus:$('cfg-mqus').value.trim(),mqto:+$('cfg-mqto').value,hapfx:$('cfg-hapfx').value.trim(),mqts:$('cfg-mqts').checked?1:0,mqinsec:$('cfg-mqinsec').checked?1:0};
+  const p={mqtt:$('cfg-mqtt').checked?1:0,ha:$('cfg-ha').checked?1:0,hadiag:($('cfg-ha').checked&&$('cfg-hadiag').checked)?1:0,mqhost:$('cfg-mqhost').value.trim(),mqpt:+$('cfg-mqpt').value,mqus:$('cfg-mqus').value.trim(),mqto:+$('cfg-mqto').value,hapfx:$('cfg-hapfx').value.trim(),mqts:$('cfg-mqts').checked?1:0,mqinsec:$('cfg-mqinsec').checked?1:0};
   if($('cfg-mqpw').value.length>0)p.mqpw=$('cfg-mqpw').value;
   savePatch(p,'MQTT settings saved');$('cfg-mqpw').value='';
 }

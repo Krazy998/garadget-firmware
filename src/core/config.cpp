@@ -511,7 +511,7 @@ int ConfigManager::setParam(const char* key, const char* value, ConfigScope scop
     if (std::strcmp(key, "mqts") == 0 || std::strcmp(key, "mqinsec") == 0 ||
         std::strcmp(key, "htpo") == 0 || std::strcmp(key, "htps") == 0 ||
         std::strcmp(key, "upchk") == 0 || std::strcmp(key, "upbeta") == 0 ||
-        std::strcmp(key, "otaunsig") == 0) {
+        std::strcmp(key, "otaunsig") == 0 || std::strcmp(key, "hadiag") == 0) {
         if (!allowFull) return -1;
         if (!parseIntStrict(value, num) || (num != 0 && num != 1)) return -1;
         const bool isInverted = (std::strcmp(key, "upchk") == 0);
@@ -521,7 +521,8 @@ int ConfigManager::setParam(const char* key, const char* value, ConfigScope scop
                           : (std::strcmp(key, "htpo") == 0)     ? DeviceConfig::kTlsFlagHttpsOnly
                           : (std::strcmp(key, "upchk") == 0)    ? DeviceConfig::kTlsFlagUpdateCheckOff
                           : (std::strcmp(key, "upbeta") == 0)   ? DeviceConfig::kTlsFlagUpdateBeta
-                          : DeviceConfig::kTlsFlagOtaUnsigned;
+                          : (std::strcmp(key, "otaunsig") == 0) ? DeviceConfig::kTlsFlagOtaUnsigned
+                          : DeviceConfig::kTlsFlagHaDiag;
         const bool setBit = isInverted ? (num == 0) : (num != 0);
         uint8_t next = setBit ? static_cast<uint8_t>(cfg_.tlsFlags | bit)
                               : static_cast<uint8_t>(cfg_.tlsFlags & ~bit);
@@ -691,6 +692,7 @@ bool ConfigManager::toJson(char* out, size_t outCap,
     w.keyUInt("upchk", (cfg_.tlsFlags & DeviceConfig::kTlsFlagUpdateCheckOff) ? 0u : 1u);
     w.keyUInt("upbeta", (cfg_.tlsFlags & DeviceConfig::kTlsFlagUpdateBeta) ? 1u : 0u);
     w.keyUInt("otaunsig", (cfg_.tlsFlags & DeviceConfig::kTlsFlagOtaUnsigned) ? 1u : 0u);
+    w.keyUInt("hadiag", (cfg_.tlsFlags & DeviceConfig::kTlsFlagHaDiag) ? 1u : 0u);
     w.endObject();
     return !w.truncated();
 }
