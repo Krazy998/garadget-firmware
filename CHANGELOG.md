@@ -9,10 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [4.2.0] - 2026-12-22
 
 ### NEW FEATURES
-- **Expanded Home Assistant Device Registry Metadata**: Added hardware MAC connection (`cns: [["mac", ...]]`), Device UID serial number (`sn`), hardware identifier (`hw: "Particle P1 (STM32F205)"`), and HTTPS-aware configuration URL (`cu: https://<ip>/` when HTTPS is enabled) while keeping `sw` strictly as the firmware version (`4.2.0`).
+- **Expanded Home Assistant Device Registry & Discovery Metadata**: Added hardware MAC connection (`cns: [["mac", ...]]`), Device UID serial number (`sn`), hardware identifier (`hw: "Particle P1 (STM32F205)"`), HTTPS-aware configuration URL (`cu: https://<ip>/` when HTTPS is enabled), and HA-recommended `origin` (`"o"`) metadata on all discovery payloads while keeping `sw` strictly as the firmware version (`4.2.0`).
 - **Expanded Home Assistant MQTT Auto-Discovery (Zero Manual Config)**:
-  - Auto-discovers 7 additional configuration controls via `set-config` templates: **Door Motion Time** (`mtt`), **Sensor Scan Interval** (`rdt`), **Sensor Samples** (`srr`), **Relay On Time** (`rlt`), **Relay Pause** (`rlp`), **Sensor Mode** (`smode` Select: `Laser` / `Switch (NO)` / `Switch (NC)`), and **Open Timeout Alert** (`aot`).
+  - Auto-discovers 7 additional configuration controls via `set-config` templates: **Door Motion Time** (`mtt`), **Sensor Scan Interval** (`rdt`), **Sensor Samples** (`srr`), **Relay On Time** (`rlt`), **Relay Pause** (`rlp`, aligned `step: 10`), **Sensor Mode** (`smode` Select: `Laser` / `Switch (NO)` / `Switch (NC)`), and **Open Timeout Alert** (`aot`), with `dev_cla: "duration"` on all 5 timing entities.
   - Auto-discovers **IP Address** and **Wi-Fi SSID** diagnostic sensors from existing MQTT topics.
+  - Added exact numeric `"time_s"` (elapsed seconds) to `garadget/<name>/status` alongside the legacy `"time"` string and updated the HA **Time in State** sensor (`_time`) to use `time_s` with `dev_cla: "duration"` (`s`) for native numeric automations.
 - **Opt-In Extended Diagnostic Telemetry (`hadiag`)**:
   - Added an **Extended Diagnostic Telemetry** toggle under **Settings → MQTT & Home Assistant** (disabled by default to avoid unnecessary Home Assistant Recorder database growth).
   - When enabled, publishes `garadget/<name>/diagnostics` (retained, every 60 s) and auto-discovers 8 diagnostic entities in Home Assistant: **Uptime**, **Last Reset Reason**, **NTP Synchronised**, **CPU Utilisation** (windowed 60 s delta %), **Free Heap Memory** (KiB), **Minimum Free Heap Memory** (KiB), **Flash Storage Utilisation** (%), and **Raw Optical Sensor** (ADC). Toggling it off automatically removes those entities via empty retained discovery payloads.

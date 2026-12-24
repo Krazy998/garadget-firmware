@@ -662,11 +662,28 @@ void testMqttAndHaDiscovery() {
             topic, sizeof(topic), payload, sizeof(payload), "AA:BB:CC:DD:EE:FF");
         assert(ok);
         assert(std::strstr(payload, "\"avty_t\":\"garadget/Garage/LWT\"") != nullptr);
+        assert(std::strstr(payload, "\"o\":{\"name\":\"Garadget Local\"") != nullptr);
     }
     assert(HaMqttBridge::buildDiscoveryPayload(
         0, cfgMgr.data(), "1a2b3c4d", "Garage", "192.168.1.77",
         topic, sizeof(topic), payload, sizeof(payload), "AA:BB:CC:DD:EE:FF"));
     assert(std::strstr(payload, "\"cu\":\"https://192.168.1.77/\"") != nullptr);
+
+    // Verify numeric Time in State (#4) & duration device classes / step alignment (#10, #14, #16)
+    assert(HaMqttBridge::buildDiscoveryPayload(
+        4, cfgMgr.data(), "1a2b3c4d", "Garage", "192.168.1.77",
+        topic, sizeof(topic), payload, sizeof(payload)));
+    assert(std::strcmp(topic, "homeassistant/sensor/1a2b3c4d_time/config") == 0);
+    assert(std::strstr(payload, "\"dev_cla\":\"duration\"") != nullptr);
+    assert(std::strstr(payload, "\"val_tpl\":\"{{ value_json.time_s }}\"") != nullptr);
+    assert(std::strstr(payload, "\"unit_of_meas\":\"s\"") != nullptr);
+
+    assert(HaMqttBridge::buildDiscoveryPayload(
+        14, cfgMgr.data(), "1a2b3c4d", "Garage", "192.168.1.77",
+        topic, sizeof(topic), payload, sizeof(payload)));
+    assert(std::strcmp(topic, "homeassistant/number/1a2b3c4d_relay_pause/config") == 0);
+    assert(std::strstr(payload, "\"dev_cla\":\"duration\"") != nullptr);
+    assert(std::strstr(payload, "\"step\":10") != nullptr);
 
     // Verify new config & extended diagnostics entities (e.g. Sensor Mode Select #15, Uptime #19, NTP #21)
     assert(HaMqttBridge::buildDiscoveryPayload(

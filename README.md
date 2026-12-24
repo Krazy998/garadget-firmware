@@ -148,7 +148,7 @@ Default topic root for Device Name `Garage`:
 | Topic | Direction | Payload |
 | --- | --- | --- |
 | `garadget/Garage/LWT` | Publish (retained) | `Online` / `Offline` (self-healing if overwritten while connected) |
-| `garadget/Garage/status` | Publish (retained) | `{"status":"closed","time":"5m","sensor":84,"bright":40,"signal":-58,"ip":"192.168.1.50"}` |
+| `garadget/Garage/status` | Publish (retained) | `{"status":"closed","time":"5m","time_s":300,"sensor":84,"bright":40,"signal":-58,"ip":"192.168.1.50"}` |
 | `garadget/Garage/config` | Publish (retained) | JSON config (passwords redacted) |
 | `garadget/Garage/diagnostics` | Publish (retained, opt-in) | `{"uptime":14400,"reset":"SW_RESET","ntp":true,"cpu":0.5,"heap_free":33.2,"heap_min":30.7,"flash_pct":6.2,"raw_adc":2913}` *(every 60 s when **Extended Diagnostic Telemetry** is enabled)* |
 | `garadget/Garage/alert` | Publish | `{"name":"Garage","type":"timeout","data":"20m"}` |

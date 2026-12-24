@@ -104,6 +104,14 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
         w.keyString("pl_not_avail", "Offline");
     };
 
+    auto writeOrigin = [&](JsonWriter& w) {
+        w.keyObject("o");
+        w.keyString("name", "Garadget Local");
+        w.keyString("sw", kFirmwareVersion);
+        w.keyString("url", "https://github.com/Krazy998/garadget-firmware");
+        w.endObject();
+    };
+
     /* When Extended Diagnostic Telemetry (hadiag) is OFF, emit empty retained payloads on
      * indices 19..26 so Home Assistant cleanly removes any previously registered entities. */
     if (entityIndex >= kCoreEntityCount && !extDiag) {
@@ -196,13 +204,15 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
             writeDeviceBlock(w, false);
             break;
 
-        case 4: // Time in Current State
+        case 4: // Time in Current State (numeric duration in seconds; legacy "time" string preserved in MQTT status)
             std::snprintf(outTopic, topicCap, "%s/sensor/%s_time/config", prefix, uidBase);
             std::snprintf(uid, sizeof(uid), "%s_time", uidBase);
             w.keyString("name", "Time in State");
             w.keyString("uniq_id", uid);
+            w.keyString("dev_cla", "duration");
             w.keyString("stat_t", stateTopic);
-            w.keyString("val_tpl", "{{ value_json.time }}");
+            w.keyString("val_tpl", "{{ value_json.time_s }}");
+            w.keyString("unit_of_meas", "s");
             w.keyString("ent_cat", "diagnostic");
             w.keyString("ic", "mdi:timer-outline");
             w.keyString("avty_t", availTopic);
@@ -302,6 +312,7 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
             std::snprintf(uid, sizeof(uid), "%s_motion_time", uidBase);
             w.keyString("name", "Door Motion Time");
             w.keyString("uniq_id", uid);
+            w.keyString("dev_cla", "duration");
             w.keyString("stat_t", cfgTopic);
             w.keyString("val_tpl", "{{ value_json.mtt }}");
             w.keyString("cmd_t", setCfgTopic);
@@ -322,6 +333,7 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
             std::snprintf(uid, sizeof(uid), "%s_scan_interval", uidBase);
             w.keyString("name", "Sensor Scan Interval");
             w.keyString("uniq_id", uid);
+            w.keyString("dev_cla", "duration");
             w.keyString("stat_t", cfgTopic);
             w.keyString("val_tpl", "{{ value_json.rdt }}");
             w.keyString("cmd_t", setCfgTopic);
@@ -361,6 +373,7 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
             std::snprintf(uid, sizeof(uid), "%s_relay_on_time", uidBase);
             w.keyString("name", "Relay On Time");
             w.keyString("uniq_id", uid);
+            w.keyString("dev_cla", "duration");
             w.keyString("stat_t", cfgTopic);
             w.keyString("val_tpl", "{{ value_json.rlt }}");
             w.keyString("cmd_t", setCfgTopic);
@@ -381,13 +394,14 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
             std::snprintf(uid, sizeof(uid), "%s_relay_pause", uidBase);
             w.keyString("name", "Relay Pause");
             w.keyString("uniq_id", uid);
+            w.keyString("dev_cla", "duration");
             w.keyString("stat_t", cfgTopic);
             w.keyString("val_tpl", "{{ value_json.rlp }}");
             w.keyString("cmd_t", setCfgTopic);
             w.keyString("cmd_tpl", "rlp={{ value | int }}");
             w.keyInt("min", kMinRelayPauseMs);
             w.keyInt("max", kMaxRelayPauseMs);
-            w.keyInt("step", 50);
+            w.keyInt("step", 10);
             w.keyString("mode", "box");
             w.keyString("unit_of_meas", "ms");
             w.keyString("ent_cat", "config");
@@ -421,6 +435,7 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
             std::snprintf(uid, sizeof(uid), "%s_open_timeout", uidBase);
             w.keyString("name", "Open Timeout Alert");
             w.keyString("uniq_id", uid);
+            w.keyString("dev_cla", "duration");
             w.keyString("stat_t", cfgTopic);
             w.keyString("val_tpl", "{{ value_json.aot }}");
             w.keyString("cmd_t", setCfgTopic);
@@ -586,6 +601,7 @@ bool HaMqttBridge::buildDiscoveryPayload(uint8_t entityIndex,
             return false;
     }
 
+    writeOrigin(w);
     w.endObject();
     return !w.truncated();
 }
@@ -954,8 +970,10 @@ void HaMqttBridge::publishStatus(uint32_t nowMs) {
     char topic[96];
     std::snprintf(topic, sizeof(topic), "garadget/%s/status", topicId_);
 
+    const uint64_t statusMs = door_.timeInStatusMs(nowMs);
     char dur[16];
-    formatDuration(door_.timeInStatusMs(nowMs), dur, sizeof(dur));
+    formatDuration(statusMs, dur, sizeof(dur));
+    const uint32_t durSec = static_cast<uint32_t>(statusMs / 1000ULL);
     char ip[20];
     wifi_.formatIp(ip, sizeof(ip));
 
@@ -968,6 +986,7 @@ void HaMqttBridge::publishStatus(uint32_t nowMs) {
     w.beginObject();
     w.keyString("status", doorStatusToString(door_.status()));
     w.keyString("time", dur);
+    w.keyUInt("time_s", durSec);
     w.keyUInt("sensor", r.reflectionPct);
     w.keyUInt("bright", r.brightnessPct);
     w.keyInt("signal", wifi_.rssiDbm());
