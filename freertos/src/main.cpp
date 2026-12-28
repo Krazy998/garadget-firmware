@@ -103,6 +103,57 @@ uint32_t hash_mqtt_cfg(const garadget::DeviceConfig& c) {
     return h;
 }
 
+uint8_t g_last_ha_disc_flags = 0;
+
+bool collect_system_diagnostics(garadget::SystemDiagnostics& out, void* ctx) {
+    (void)ctx;
+    static garadget::MonotonicMillis s_uptime;
+    static uint32_t s_prev_total = 0;
+    static uint32_t s_prev_idle  = 0;
+    static bool     s_has_prev   = false;
+
+    const uint64_t upMs = s_uptime.update(static_cast<uint32_t>(xTaskGetTickCount()));
+    out.uptimeSec = static_cast<uint32_t>(upMs / 1000ULL);
+    p1_reset_reason_str(out.resetReason, sizeof(out.resetReason));
+    out.ntpSynced = garadget_rtos::net_time_valid();
+
+    TaskStatus_t tasks[12];
+    uint32_t totalRunTime = 0;
+    const UBaseType_t count = uxTaskGetSystemState(tasks, sizeof(tasks) / sizeof(tasks[0]), &totalRunTime);
+    uint32_t idleRunTime = 0;
+    for (UBaseType_t i = 0; i < count; ++i) {
+        if (std::strcmp(tasks[i].pcTaskName, "IDLE") == 0) {
+            idleRunTime = tasks[i].ulRunTimeCounter;
+            break;
+        }
+    }
+    uint32_t dTotal = totalRunTime;
+    uint32_t dIdle  = idleRunTime;
+    if (s_has_prev && totalRunTime != s_prev_total) {
+        dTotal = totalRunTime - s_prev_total;
+        dIdle  = idleRunTime - s_prev_idle;
+    }
+    s_prev_total = totalRunTime;
+    s_prev_idle  = idleRunTime;
+    s_has_prev   = true;
+    if (dTotal == 0u) dTotal = 1u;
+    uint32_t idlePermille = static_cast<uint32_t>((static_cast<uint64_t>(dIdle) * 1000ULL) / dTotal);
+    if (idlePermille > 1000u) idlePermille = 1000u;
+    out.cpuTenthsPct = static_cast<uint16_t>(1000u - idlePermille);
+
+    out.heapFreeBytes = static_cast<uint32_t>(xPortGetFreeHeapSize());
+    out.heapMinBytes  = static_cast<uint32_t>(xPortGetMinimumEverFreeHeapSize());
+
+    uint32_t fsUsed = 0, fsTotal = 0;
+    if (garadget_rtos::fs_stats(&fsUsed, &fsTotal) && fsTotal > 0u) {
+        out.flashTenthsPct = static_cast<uint16_t>((static_cast<uint64_t>(fsUsed) * 1000ULL) / fsTotal);
+    } else {
+        out.flashTenthsPct = 0u;
+    }
+    out.rawAdc = g_door.lastReading().rawBase;
+    return true;
+}
+
 StaticSemaphore_t g_app_mutex_buf;
 SemaphoreHandle_t g_app_mutex = nullptr;
 
@@ -212,6 +263,12 @@ void on_config_saved(void* ctx) {
     if (mqttChanged) {
         g_last_mqtt_hash = newMqttHash;
     }
+    const uint8_t newHaDiscFlags = snap.tlsFlags & (garadget::DeviceConfig::kTlsFlagHaDiag |
+                                                    garadget::DeviceConfig::kTlsFlagHttpsEnable);
+    const bool haDiscChanged = (newHaDiscFlags != g_last_ha_disc_flags);
+    if (haDiscChanged) {
+        g_last_ha_disc_flags = newHaDiscFlags;
+    }
     const bool ntpChanged = (std::strcmp(snap.ntpServer, g_last_ntp_server) != 0);
     if (ntpChanged) {
         std::snprintf(g_last_ntp_server, sizeof(g_last_ntp_server), "%s", snap.ntpServer);
@@ -229,6 +286,9 @@ void on_config_saved(void* ctx) {
         g_mqtt_reconfig_pending = true;
     } else {
         g_mqtt_cfg_pub_pending = true;
+        if (haDiscChanged && snap.haDiscovery) {
+            g_mqtt_rediscover_pending = true;
+        }
     }
     /* Only reconfigure LwIP / reboot when IP mode or static IP fields actually changed */
     if (garadget_rtos::net_apply_ip_config(snap)) {
@@ -1052,6 +1112,8 @@ void door_task(void* arg) {
 
     APP_LOCK();
     g_last_mqtt_hash = hash_mqtt_cfg(g_cfg_mgr.data());
+    g_last_ha_disc_flags = g_cfg_mgr.data().tlsFlags & (garadget::DeviceConfig::kTlsFlagHaDiag |
+                                                        garadget::DeviceConfig::kTlsFlagHttpsEnable);
     std::snprintf(g_last_ntp_server, sizeof(g_last_ntp_server), "%s", g_cfg_mgr.data().ntpServer);
     g_door_hw.setMaxRelayPulseMs(g_cfg_mgr.data().relayTimeMs + 50u);
     g_door_hw.init(static_cast<garadget::SensorMode>(g_cfg_mgr.data().sensorMode));
@@ -1250,6 +1312,7 @@ void mqtt_task(void* arg) {
 
     garadget_rtos::mqtt_set_io_yield_hooks(mqtt_pre_io_unlock, mqtt_post_io_lock);
     g_mqtt.setHooks(on_config_saved, on_system_action, nullptr);
+    g_mqtt.setDiagnosticsProvider(collect_system_diagnostics, nullptr);
     g_mqtt.init(now_ms());
 
     garadget_rtos::WebServerContext wctx{};

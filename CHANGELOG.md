@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [4.2.0] - 2026-12-22
+
+### NEW FEATURES
+- **Expanded Home Assistant Device Registry & Discovery Metadata**: Added hardware MAC connection (`cns: [["mac", ...]]`), Device UID serial number (`sn`), hardware identifier (`hw: "Particle P1 (STM32F205)"`), HTTPS-aware configuration URL (`cu: https://<ip>/` when HTTPS is enabled), and HA-recommended `origin` (`"o"`) metadata on all discovery payloads while keeping `sw` strictly as the firmware version (`4.2.0`).
+- **Expanded Home Assistant MQTT Auto-Discovery (Zero Manual Config)**:
+  - Auto-discovers 7 additional configuration controls via `set-config` templates: **Door Motion Time** (`mtt`), **Sensor Scan Interval** (`rdt`), **Sensor Samples** (`srr`), **Relay On Time** (`rlt`), **Relay Pause** (`rlp`, aligned `step: 10`), **Sensor Mode** (`smode` Select: `Laser` / `Switch (NO)` / `Switch (NC)`), and **Open Timeout Alert** (`aot`), with `dev_cla: "duration"` on all 5 timing entities.
+  - Auto-discovers **IP Address** and **Wi-Fi SSID** diagnostic sensors from existing MQTT topics.
+  - Added exact numeric `"time_s"` (elapsed seconds) to `garadget/<name>/status` alongside the legacy `"time"` string and updated the HA **Time in State** sensor (`_time`) to use `time_s` with `dev_cla: "duration"` (`s`) for native numeric automations.
+- **Opt-In Extended Diagnostic Telemetry (`hadiag`)**:
+  - Added an **Extended Diagnostic Telemetry** toggle under **Settings → MQTT & Home Assistant** (disabled by default to avoid unnecessary Home Assistant Recorder database growth).
+  - When enabled, publishes `garadget/<name>/diagnostics` (retained, every 60 s) and auto-discovers 8 diagnostic entities in Home Assistant: **Uptime**, **Last Reset Reason**, **NTP Synchronised**, **CPU Utilisation** (windowed 60 s delta %), **Free Heap Memory** (KiB), **Minimum Free Heap Memory** (KiB), **Flash Storage Utilisation** (%), and **Raw Optical Sensor** (ADC). Toggling it off automatically removes those entities via empty retained discovery payloads.
+- **Home Assistant Firmware Update Monitoring (REST Sensor Guide)**: Documented a ready-to-use Home Assistant `rest:` sensor configuration in `README.md` for monitoring new signed releases directly from Home Assistant while keeping the P1 100% air-gapped.
+
+---
+
 ## [4.1.2] - 2026-12-06
 
 ### BUG FIXES
@@ -216,6 +231,7 @@ Garadget Local Firmware v4.0.0 replaces legacy Particle Device OS 3.3.1 from the
 ### Fixed (vs. Legacy Garadget v1.26)
 - Eliminated `sprintf` buffer overflows, MQTT heap leaks on config reload, infinite blocking TCP socket reads, unsigned integer underflow in laser reflection math, and unverified EEPROM config loads (now CRC32-protected with 60s `ApplicationWatchdog` and boot-safe `PIN_RELAY` LOW).
 
+[4.2.0]: https://github.com/Krazy998/garadget-firmware/compare/v4.1.2...v4.2.0
 [4.1.2]: https://github.com/Krazy998/garadget-firmware/compare/v4.1.1...v4.1.2
 [4.1.1]: https://github.com/Krazy998/garadget-firmware/compare/v4.0.1...v4.1.1
 [4.0.1]: https://github.com/Krazy998/garadget-firmware/compare/v4.0.0...v4.0.1

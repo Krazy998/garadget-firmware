@@ -19,6 +19,7 @@ public:
     void keyString(const char* name, const char* value);
     void keyInt(const char* name, int32_t value);
     void keyUInt(const char* name, uint32_t value);
+    void keyTenths(const char* name, uint32_t tenths);
     void keyBool(const char* name, bool value);
     void keyObject(const char* name);
     void keyArray(const char* name);

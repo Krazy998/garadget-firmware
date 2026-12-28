@@ -122,6 +122,16 @@ void JsonWriter::keyUInt(const char* name, uint32_t value) {
     uintValue(value);
 }
 
+void JsonWriter::keyTenths(const char* name, uint32_t tenths) {
+    key(name);
+    maybeComma();
+    char num[20];
+    std::snprintf(num, sizeof(num), "%lu.%u",
+                  static_cast<unsigned long>(tenths / 10u),
+                  static_cast<unsigned>(tenths % 10u));
+    appendRaw(num);
+}
+
 void JsonWriter::keyBool(const char* name, bool value) {
     key(name);
     boolValue(value);
